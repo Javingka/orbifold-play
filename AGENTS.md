@@ -48,7 +48,11 @@ code.
 
 ## Current initiative
 
-**None active — awaiting Pilot scoping.**
+**`play-library` Phase 01 — saved rhythm and harmony library (parallax-header
+shell).** Scope is `docs/play-library/phases/phase-01.md`; the resolved
+decisions are in `docs/play-library/inventories/phase-01-inventory.md`; the
+persistence boundary and storage architecture are ADR 0036 (Proposed). Branch:
+`play-library/phase-01`. Phase 02 completes the visual work and is not scoped.
 
 Completed mobile initiatives include the first playable instrument,
 fluid Tonnetz, scale dialog, chord-duration interactions, rhythm-sound
@@ -86,6 +90,8 @@ Runtime ownership:
 - `packages/music-core/`: pure musical logic
 - `packages/ui-core/`: pure renderer-independent UI calculations
 - `packages/audio/`: audio and platform adapters
+- `packages/storage/`: device-local persistence adapters; web uses
+  `localStorage`, native returns `unsupported` and stores nothing (ADR 0036)
 - `public/`: mobile web manifest and required runtime assets
 - `reference/`: non-runtime parity sources only
 

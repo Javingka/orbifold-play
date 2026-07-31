@@ -95,6 +95,13 @@ agent UI, or persistence into the first playable release.
 
 ## Deferred capabilities
 
-Sessions, composition timeline, AI authoring, song import, persistence, staff
+Sessions, composition timeline, AI authoring, song import, staff
 editing, and desktop layouts are intentionally deferred until the core mobile
 instrument is delightful and stable.
+
+Persistence is un-deferred for **named resources only**: a user-named,
+categorized rhythm or harmony that can be saved, listed, quick-played, reloaded,
+edited, and deleted on-device. A record holds one resource of one type; combined
+harmony + rhythm resources stay with the deferred sessions concept. Cloud sync,
+accounts, servers, export, import, and backup remain deferred, so clearing
+browser data deletes the library. See ADR 0036.
