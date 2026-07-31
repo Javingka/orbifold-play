@@ -8,6 +8,7 @@ import { SkiaReady } from '@/components/async-skia';
 import { HarmonyCaptureDialog } from '@/components/harmony-capture-dialog';
 import { MorphLoader } from '@/components/morph-loader';
 import { ParallaxCarousel } from '@/components/parallax-carousel';
+import { ParallaxHeaderScroll } from '@/components/parallax-header-scroll';
 import { RhythmCaptureDialog } from '@/components/rhythm-capture-dialog';
 import { RhythmSoundDialog } from '@/components/rhythm-sound-dialog';
 import type { ScaleCarouselOption } from '@/components/scale-blur-carousel';
@@ -77,6 +78,36 @@ const SCALE_OPTIONS: readonly ScaleCarouselOption[] = [
   },
 ];
 
+// Harmony page bands below the stage: readout (~54) + view-mode indicator (24)
+// + harmony sequence strip (48). Together with the stage they form the
+// collapsing parallax header (play-library Phase 01, inventory §3).
+const HARMONY_HEADER_EXTRA = 126;
+
+// SPIKE ONLY — play-library Phase 01 step 01.1. These two placeholders exist to
+// exercise vertical scrolling inside the horizontal paging carousel on
+// react-native-web before any library logic is built. Step 01.6 replaces them
+// with LibrarySection/LibraryRow.
+function LibrarySpikeSummary() {
+  return (
+    <View style={styles.spikeSummary}>
+      <Text style={styles.spikeSummaryText}>SAVED · SPIKE PLACEHOLDER</Text>
+    </View>
+  );
+}
+
+function LibrarySpikeList() {
+  return (
+    <View style={styles.spikeList}>
+      {Array.from({ length: 8 }, (_, index) => (
+        <View key={index} style={styles.spikeRow}>
+          <View style={styles.spikeDot} />
+          <Text style={styles.spikeRowText}>Placeholder row {index + 1}</Text>
+        </View>
+      ))}
+    </View>
+  );
+}
+
 type InstrumentView = 'harmony' | 'rhythm';
 type TransportState = 'idle' | 'loading' | 'playing' | 'error';
 type AppRhythmLayer = RhythmOrbitLayer & Omit<PlayableRhythmLayer, 'steps'>;
@@ -119,8 +150,7 @@ interface PlaybackSnapshot {
 }
 
 function hasPlayableAudio(snapshot: PlaybackSnapshot): boolean {
-  const hasHarmony =
-    snapshot.harmonyIncluded && snapshot.sequence.some((entry) => !entry.muted);
+  const hasHarmony = snapshot.harmonyIncluded && snapshot.sequence.some((entry) => !entry.muted);
   const hasRhythm =
     snapshot.rhythmIncluded && snapshot.layers.some((layer) => layer.steps.some(Boolean));
   return hasHarmony || hasRhythm;
@@ -416,20 +446,17 @@ export default function Page() {
     [capturedLayers],
   );
 
-  const handleHarmonyCapturePreview = useCallback(
-    (analysis: HarmonyCaptureAnalysis): void => {
-      const code = buildPlayablePattern({
-        chords: analysis.entries.map((entry) => ({
-          duration: entry.duration,
-          muted: false,
-          rootPc: entry.face.rootPc,
-          quality: entry.face.quality,
-        })),
-      });
-      void playStrudel(code, Math.round(analysis.bpm));
-    },
-    [],
-  );
+  const handleHarmonyCapturePreview = useCallback((analysis: HarmonyCaptureAnalysis): void => {
+    const code = buildPlayablePattern({
+      chords: analysis.entries.map((entry) => ({
+        duration: entry.duration,
+        muted: false,
+        rootPc: entry.face.rootPc,
+        quality: entry.face.quality,
+      })),
+    });
+    void playStrudel(code, Math.round(analysis.bpm));
+  }, []);
 
   const handleHarmonyCapturePreviewStop = useCallback((): void => {
     stopStrudel();
@@ -480,7 +507,7 @@ export default function Page() {
             ? 'NO SOUNDS AVAILABLE · ADD NOTES OR ACTIVE RHYTHM'
             : sequence.length === 0
               ? 'RHYTHM READY'
-            : `READY · ${sequence.length} CHORD${sequence.length === 1 ? '' : 'S'}`;
+              : `READY · ${sequence.length} CHORD${sequence.length === 1 ? '' : 'S'}`;
 
   return (
     <SafeAreaView style={styles.screen} edges={['top', 'right', 'bottom', 'left']}>
@@ -616,53 +643,67 @@ export default function Page() {
                 {
                   id: 'harmony',
                   content: (
-                    <View style={styles.instrumentPage}>
-                      <View
-                        style={[styles.stage, styles.harmonyStage, { height: harmonyStageHeight }]}
-                      >
-                        <View
-                          accessibilityElementsHidden={scaleDialogOpen}
-                          aria-hidden={scaleDialogOpen}
-                          importantForAccessibility={
-                            scaleDialogOpen ? 'no-hide-descendants' : 'auto'
-                          }
-                          style={styles.hexagonArea}
-                        >
-                          <TonnetzArtifact
-                            selectedId={selected?.id ?? null}
-                            scaleMode={selectedScale.mode}
-                            scaleRootPc={selectedScale.rootPc}
-                            onSelect={handleChordSelect}
-                          />
+                    <ParallaxHeaderScroll
+                      header={
+                        <View style={styles.instrumentPage}>
+                          <View
+                            style={[
+                              styles.stage,
+                              styles.harmonyStage,
+                              { height: harmonyStageHeight },
+                            ]}
+                          >
+                            <View
+                              accessibilityElementsHidden={scaleDialogOpen}
+                              aria-hidden={scaleDialogOpen}
+                              importantForAccessibility={
+                                scaleDialogOpen ? 'no-hide-descendants' : 'auto'
+                              }
+                              style={styles.hexagonArea}
+                            >
+                              <TonnetzArtifact
+                                selectedId={selected?.id ?? null}
+                                scaleMode={selectedScale.mode}
+                                scaleRootPc={selectedScale.rootPc}
+                                onSelect={handleChordSelect}
+                              />
+                            </View>
+                            <ScaleDialog
+                              onClose={() => setScaleDialogOpen(false)}
+                              onSelect={handleScaleSelect}
+                              options={SCALE_OPTIONS}
+                              selectedId={selectedScale.id}
+                              visible={scaleDialogOpen}
+                            />
+                          </View>
+                          <View style={styles.readout}>
+                            <Text style={styles.readoutValue}>{selectedLabel}</Text>
+                            <Text style={styles.readoutHint}>
+                              TAP TRIANGLES · BUILD YOUR SEQUENCE
+                            </Text>
+                          </View>
+                          <ViewModeIndicator active="harmony" />
+                          <SkiaReady>
+                            <HarmonySequence
+                              getCycle={getStrudelCycle}
+                              isPlaying={transport === 'playing' && harmonyIncluded}
+                              labelFor={chordLabel}
+                              onClear={handleClearSequence}
+                              onDurationChange={handleChordDurationChange}
+                              onMuteToggle={handleChordMuteToggle}
+                              onRemove={handleRemoveChord}
+                              scaleMode={selectedScale.mode}
+                              scaleRootPc={selectedScale.rootPc}
+                              sequence={sequence}
+                            />
+                          </SkiaReady>
                         </View>
-                        <ScaleDialog
-                          onClose={() => setScaleDialogOpen(false)}
-                          onSelect={handleScaleSelect}
-                          options={SCALE_OPTIONS}
-                          selectedId={selectedScale.id}
-                          visible={scaleDialogOpen}
-                        />
-                      </View>
-                      <View style={styles.readout}>
-                        <Text style={styles.readoutValue}>{selectedLabel}</Text>
-                        <Text style={styles.readoutHint}>TAP TRIANGLES · BUILD YOUR SEQUENCE</Text>
-                      </View>
-                      <ViewModeIndicator active="harmony" />
-                      <SkiaReady>
-                        <HarmonySequence
-                          getCycle={getStrudelCycle}
-                          isPlaying={transport === 'playing' && harmonyIncluded}
-                          labelFor={chordLabel}
-                          onClear={handleClearSequence}
-                          onDurationChange={handleChordDurationChange}
-                          onMuteToggle={handleChordMuteToggle}
-                          onRemove={handleRemoveChord}
-                          scaleMode={selectedScale.mode}
-                          scaleRootPc={selectedScale.rootPc}
-                          sequence={sequence}
-                        />
-                      </SkiaReady>
-                    </View>
+                      }
+                      headerHeight={harmonyStageHeight + HARMONY_HEADER_EXTRA}
+                      overlay={<LibrarySpikeSummary />}
+                    >
+                      <LibrarySpikeList />
+                    </ParallaxHeaderScroll>
                   ),
                 },
                 {
@@ -904,6 +945,28 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   pageFooterSpacer: { height: 48 },
+  // SPIKE ONLY — step 01.1; removed when LibrarySection lands in step 01.6.
+  spikeSummary: {
+    backgroundColor: '#0b0d16',
+    borderBottomColor: '#1b1f2e',
+    borderBottomWidth: 1,
+    flex: 1,
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+  },
+  spikeSummaryText: { color: '#697184', fontSize: 9, fontWeight: '700', letterSpacing: 1.7 },
+  // Opaque on purpose: the header trails the scroll, so the content that rides
+  // over it must cover it. Transparent content lets the instrument show through
+  // the rows mid-scroll.
+  spikeList: { backgroundColor: '#050609', paddingBottom: 24 },
+  spikeRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    height: 60,
+    paddingHorizontal: 12,
+  },
+  spikeDot: { backgroundColor: '#45B0E0', borderRadius: 5, height: 10, marginRight: 8, width: 10 },
+  spikeRowText: { color: '#f7f8ff', fontSize: 14 },
   controls: { alignItems: 'flex-start', paddingHorizontal: 18, paddingTop: 7, paddingBottom: 14 },
   chip: {
     minWidth: 116,
