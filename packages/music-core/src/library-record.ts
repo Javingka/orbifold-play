@@ -12,7 +12,19 @@ import { SCALE_INTERVALS, type ScaleMode } from './scales';
 
 export type LibraryResourceType = 'harmony' | 'rhythm';
 
-export const LIBRARY_CATEGORY_COLORS = ['ember', 'lime', 'fern', 'sky', 'iris', 'orchid'] as const;
+// `graphite` replaces the originally proposed `orchid` after verification V-A
+// (docs/play-library/handoffs/phase-01-verifications.md): the violet-to-pink
+// arc already holds accent, iris, orchid and dominant, and the two reserved
+// tonal colors there cannot move, so no saturated hue separated them well
+// enough. Leaving the color wheel was the only real fix.
+export const LIBRARY_CATEGORY_COLORS = [
+  'ember',
+  'lime',
+  'fern',
+  'sky',
+  'iris',
+  'graphite',
+] as const;
 
 export type LibraryCategoryColor = (typeof LIBRARY_CATEGORY_COLORS)[number];
 

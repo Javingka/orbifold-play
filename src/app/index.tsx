@@ -6,6 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { SkiaReady } from '@/components/async-skia';
 import { HarmonyCaptureDialog } from '@/components/harmony-capture-dialog';
+import { LibrarySection } from '@/components/library-section';
 import { MorphLoader } from '@/components/morph-loader';
 import { ParallaxCarousel } from '@/components/parallax-carousel';
 import { ParallaxHeaderScroll } from '@/components/parallax-header-scroll';
@@ -14,6 +15,7 @@ import { RhythmSoundDialog } from '@/components/rhythm-sound-dialog';
 import type { ScaleCarouselOption } from '@/components/scale-blur-carousel';
 import { ScaleDialog } from '@/components/scale-dialog';
 import { StackedChips } from '@/components/stacked-chips';
+import { useLibrary } from '@/components/use-library';
 import { SwipeHintText } from '@/components/swipe-hint-text';
 import { ViewModeIndicator } from '@/components/view-mode-indicator';
 import type { RhythmOrbitLayer } from '@/components/rhythm-orbits';
@@ -34,6 +36,7 @@ import {
   type HarmonySequenceEntry,
 } from '@/packages/music-core/src/harmony-sequence';
 import type { HarmonyCaptureAnalysis } from '@/packages/music-core/src/harmony-capture';
+import type { LibraryRecord, LibraryResourceType } from '@/packages/music-core/src/library-record';
 import {
   buildPlayablePattern,
   type PlayableRhythmLayer,
@@ -83,27 +86,25 @@ const SCALE_OPTIONS: readonly ScaleCarouselOption[] = [
 // collapsing parallax header (play-library Phase 01, inventory §3).
 const HARMONY_HEADER_EXTRA = 126;
 
-// SPIKE ONLY — play-library Phase 01 step 01.1. These two placeholders exist to
-// exercise vertical scrolling inside the horizontal paging carousel on
-// react-native-web before any library logic is built. Step 01.6 replaces them
-// with LibrarySection/LibraryRow.
-function LibrarySpikeSummary() {
-  return (
-    <View style={styles.spikeSummary}>
-      <Text style={styles.spikeSummaryText}>SAVED · SPIKE PLACEHOLDER</Text>
-    </View>
-  );
-}
+// Rhythm page bands below the stage: readout (~54) + view-mode indicator (24).
+// It has no sequence strip, so its collapsing header is that much shorter.
+const RHYTHM_HEADER_EXTRA = 78;
 
-function LibrarySpikeList() {
+/**
+ * The collapsed bar over the instrument. It carries the library's identity for
+ * the side, not a SAVE control: saving lands in step 01.8, and a button that
+ * did nothing would be a worse placeholder than no button.
+ *
+ * `count` is null until the store answers, and stays null when it cannot: a
+ * `· 0` on an unsupported or failed store would claim an empty library.
+ */
+function LibraryBar({ count, label }: { count: number | null; label: string }) {
   return (
-    <View style={styles.spikeList}>
-      {Array.from({ length: 8 }, (_, index) => (
-        <View key={index} style={styles.spikeRow}>
-          <View style={styles.spikeDot} />
-          <Text style={styles.spikeRowText}>Placeholder row {index + 1}</Text>
-        </View>
-      ))}
+    <View style={styles.libraryBar}>
+      <Text style={styles.libraryBarText}>
+        {label}
+        {count === null ? '' : ` · ${count}`}
+      </Text>
     </View>
   );
 }
@@ -183,6 +184,13 @@ export default function Page() {
   const playbackRequest = useRef(0);
   const playingRef = useRef(false);
   const viewRef = useRef<InstrumentView>('harmony');
+  const library = useLibrary();
+  const [libraryNotice, setLibraryNotice] = useState<{
+    type: LibraryResourceType;
+    message: string;
+  } | null>(null);
+  const harmonyCount = library.records.filter((record) => record.type === 'harmony').length;
+  const rhythmCount = library.records.filter((record) => record.type === 'rhythm').length;
 
   useEffect(() => {
     prepareStrudelAudio();
@@ -370,6 +378,31 @@ export default function Page() {
     setHarmonyCaptureDialogOpen(false);
     setRhythmCaptureDialogOpen(false);
     void Haptics.selectionAsync();
+  }, []);
+
+  // Step 01.6 lands the list; the three row actions are wired in later steps —
+  // load in 01.9, quick-play in 01.10, the metadata sheet in 01.7. A control
+  // that silently did nothing would read as a broken app, so until then each
+  // one says plainly that it is not connected yet rather than pretending.
+  const handleLibraryLoad = useCallback((record: LibraryRecord): void => {
+    setLibraryNotice({
+      type: record.type,
+      message: `Loading “${record.name}” is not connected yet.`,
+    });
+  }, []);
+
+  const handleLibraryQuickPlay = useCallback((record: LibraryRecord): void => {
+    setLibraryNotice({
+      type: record.type,
+      message: `Quick-play for “${record.name}” is not connected yet.`,
+    });
+  }, []);
+
+  const handleLibraryMetadata = useCallback((record: LibraryRecord): void => {
+    setLibraryNotice({
+      type: record.type,
+      message: `Editing “${record.name}” is not connected yet.`,
+    });
   }, []);
 
   const handleScaleSelect = useCallback((option: ScaleCarouselOption): void => {
@@ -700,51 +733,104 @@ export default function Page() {
                         </View>
                       }
                       headerHeight={harmonyStageHeight + HARMONY_HEADER_EXTRA}
-                      overlay={<LibrarySpikeSummary />}
+                      overlay={
+                        <LibraryBar
+                          count={library.status === 'ready' ? harmonyCount : null}
+                          label="SAVED HARMONIES"
+                        />
+                      }
                     >
-                      <LibrarySpikeList />
+                      <View style={styles.librarySurface}>
+                        {libraryNotice?.type === 'harmony' ? (
+                          <Text style={styles.libraryNotice}>{libraryNotice.message}</Text>
+                        ) : null}
+                        <LibrarySection
+                          failure={library.failure}
+                          loadedId={library.harmony.loadedId}
+                          onLoad={handleLibraryLoad}
+                          onOpenMetadata={handleLibraryMetadata}
+                          onQuickPlay={handleLibraryQuickPlay}
+                          playingId={null}
+                          records={library.records}
+                          skipped={library.skipped}
+                          status={library.status}
+                          type="harmony"
+                        />
+                      </View>
                     </ParallaxHeaderScroll>
                   ),
                 },
                 {
                   id: 'rhythm',
                   content: (
-                    <View style={styles.instrumentPage}>
-                      <View
-                        style={[styles.stage, styles.rhythmStage, { height: rhythmStageHeight }]}
-                      >
-                        <View
-                          accessibilityElementsHidden={rhythmSoundDialogOpen}
-                          aria-hidden={rhythmSoundDialogOpen}
-                          importantForAccessibility={
-                            rhythmSoundDialogOpen ? 'no-hide-descendants' : 'auto'
-                          }
-                          style={styles.orbitArea}
-                        >
-                          <RhythmOrbits
-                            getPhase={getStrudelPhase}
-                            isPlaying={transport === 'playing' && rhythmIncluded}
-                            layers={rhythmLayers}
-                            onToggleStep={handleToggleStep}
-                          />
+                    <ParallaxHeaderScroll
+                      header={
+                        <View style={styles.instrumentPage}>
+                          <View
+                            style={[
+                              styles.stage,
+                              styles.rhythmStage,
+                              { height: rhythmStageHeight },
+                            ]}
+                          >
+                            <View
+                              accessibilityElementsHidden={rhythmSoundDialogOpen}
+                              aria-hidden={rhythmSoundDialogOpen}
+                              importantForAccessibility={
+                                rhythmSoundDialogOpen ? 'no-hide-descendants' : 'auto'
+                              }
+                              style={styles.orbitArea}
+                            >
+                              <RhythmOrbits
+                                getPhase={getStrudelPhase}
+                                isPlaying={transport === 'playing' && rhythmIncluded}
+                                layers={rhythmLayers}
+                                onToggleStep={handleToggleStep}
+                              />
+                            </View>
+                            <RhythmSoundDialog
+                              layers={rhythmLayers}
+                              onAuditionSound={handleRhythmSoundAudition}
+                              onClose={() => setRhythmSoundDialogOpen(false)}
+                              onSelectSound={handleRhythmSoundSelect}
+                              visible={rhythmSoundDialogOpen}
+                            />
+                          </View>
+                          <View style={styles.readout}>
+                            <Text style={styles.readoutValue}>{rhythmLabel}</Text>
+                            <Text style={styles.readoutHint}>
+                              ← SWIPE FOR HARMONY · {bpm} BPM · TOUCH THE ORBITS
+                            </Text>
+                          </View>
+                          <ViewModeIndicator active="rhythm" />
                         </View>
-                        <RhythmSoundDialog
-                          layers={rhythmLayers}
-                          onAuditionSound={handleRhythmSoundAudition}
-                          onClose={() => setRhythmSoundDialogOpen(false)}
-                          onSelectSound={handleRhythmSoundSelect}
-                          visible={rhythmSoundDialogOpen}
+                      }
+                      headerHeight={rhythmStageHeight + RHYTHM_HEADER_EXTRA}
+                      overlay={
+                        <LibraryBar
+                          count={library.status === 'ready' ? rhythmCount : null}
+                          label="SAVED RHYTHMS"
+                        />
+                      }
+                    >
+                      <View style={styles.librarySurface}>
+                        {libraryNotice?.type === 'rhythm' ? (
+                          <Text style={styles.libraryNotice}>{libraryNotice.message}</Text>
+                        ) : null}
+                        <LibrarySection
+                          failure={library.failure}
+                          loadedId={library.rhythm.loadedId}
+                          onLoad={handleLibraryLoad}
+                          onOpenMetadata={handleLibraryMetadata}
+                          onQuickPlay={handleLibraryQuickPlay}
+                          playingId={null}
+                          records={library.records}
+                          skipped={library.skipped}
+                          status={library.status}
+                          type="rhythm"
                         />
                       </View>
-                      <View style={styles.readout}>
-                        <Text style={styles.readoutValue}>{rhythmLabel}</Text>
-                        <Text style={styles.readoutHint}>
-                          ← SWIPE FOR HARMONY · {bpm} BPM · TOUCH THE ORBITS
-                        </Text>
-                      </View>
-                      <ViewModeIndicator active="rhythm" />
-                      <View style={styles.pageFooterSpacer} />
-                    </View>
+                    </ParallaxHeaderScroll>
                   ),
                 },
               ]}
@@ -944,9 +1030,7 @@ const styles = StyleSheet.create({
     marginTop: 4,
     textAlign: 'center',
   },
-  pageFooterSpacer: { height: 48 },
-  // SPIKE ONLY — step 01.1; removed when LibrarySection lands in step 01.6.
-  spikeSummary: {
+  libraryBar: {
     backgroundColor: '#0b0d16',
     borderBottomColor: '#1b1f2e',
     borderBottomWidth: 1,
@@ -954,19 +1038,18 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: 12,
   },
-  spikeSummaryText: { color: '#697184', fontSize: 9, fontWeight: '700', letterSpacing: 1.7 },
+  libraryBarText: { color: '#697184', fontSize: 9, fontWeight: '700', letterSpacing: 1.7 },
   // Opaque on purpose: the header trails the scroll, so the content that rides
   // over it must cover it. Transparent content lets the instrument show through
   // the rows mid-scroll.
-  spikeList: { backgroundColor: '#050609', paddingBottom: 24 },
-  spikeRow: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    height: 60,
+  librarySurface: { backgroundColor: '#050609', minHeight: 240, paddingBottom: 24 },
+  libraryNotice: {
+    color: '#e0b05a',
+    fontSize: 12,
+    lineHeight: 17,
     paddingHorizontal: 12,
+    paddingTop: 12,
   },
-  spikeDot: { backgroundColor: '#45B0E0', borderRadius: 5, height: 10, marginRight: 8, width: 10 },
-  spikeRowText: { color: '#f7f8ff', fontSize: 14 },
   controls: { alignItems: 'flex-start', paddingHorizontal: 18, paddingTop: 7, paddingBottom: 14 },
   chip: {
     minWidth: 116,
