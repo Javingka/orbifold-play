@@ -64,6 +64,7 @@ export function ParallaxHeaderScroll({
   const reduceMotion = useReducedMotion();
   const [collapsed, setCollapsed] = useState(false);
   const collapsedRef = useRef(false);
+  const [paneHeight, setPaneHeight] = useState(0);
 
   // The overlay is a plain View so its pointerEvents can be toggled on the JS
   // thread; an opacity-0 animated view would still swallow taps meant for the
@@ -118,6 +119,7 @@ export function ParallaxHeaderScroll({
     <View style={styles.wrapper}>
       <Animated.ScrollView
         contentContainerStyle={contentContainerStyle}
+        onLayout={(event) => setPaneHeight(event.nativeEvent.layout.height)}
         onScroll={onScroll}
         scrollEnabled={scrollEnabled}
         scrollEventThrottle={16}
@@ -128,8 +130,23 @@ export function ParallaxHeaderScroll({
         {/* The header is transformed, so on web it paints in the positioned
             layer and would sit above plain in-flow content no matter the
             document order. The content rides over the trailing header, so it
-            has to win: give it its own stacking context above the header. */}
-        <View style={styles.content}>{children}</View>
+            has to win: give it its own stacking context above the header.
+
+            The minimum height is what makes the overlay reachable at all: it
+            only appears once the header has been scrolled past, and content
+            shorter than the pane cannot scroll that far. Without it a nearly
+            empty page strands the collapsed bar — and anything living in it —
+            permanently out of reach. `pane - overlayHeight` is the exact
+            content height at which the last scrollable pixel is the collapse
+            threshold. */}
+        <View
+          style={[
+            styles.content,
+            paneHeight > overlayHeight ? { minHeight: paneHeight - overlayHeight } : null,
+          ]}
+        >
+          {children}
+        </View>
       </Animated.ScrollView>
       {overlay ? (
         <View

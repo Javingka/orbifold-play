@@ -20,7 +20,12 @@ import { RhythmSoundDialog } from '@/components/rhythm-sound-dialog';
 import type { ScaleCarouselOption } from '@/components/scale-blur-carousel';
 import { ScaleDialog } from '@/components/scale-dialog';
 import { StackedChips } from '@/components/stacked-chips';
-import { useLibrary } from '@/components/use-library';
+import {
+  useLibrary,
+  type LibrarySaveInput,
+  type LibrarySaveMetadata,
+  type LibraryStatus,
+} from '@/components/use-library';
 import { SwipeHintText } from '@/components/swipe-hint-text';
 import { ViewModeIndicator } from '@/components/view-mode-indicator';
 import type { RhythmOrbitLayer } from '@/components/rhythm-orbits';
@@ -42,6 +47,10 @@ import {
 } from '@/packages/music-core/src/harmony-sequence';
 import type { HarmonyCaptureAnalysis } from '@/packages/music-core/src/harmony-capture';
 import type { LibraryRecord, LibraryResourceType } from '@/packages/music-core/src/library-record';
+import {
+  normalizeHarmonySnapshot,
+  normalizeRhythmSnapshot,
+} from '@/packages/music-core/src/library-snapshot';
 import {
   buildPlayablePattern,
   type PlayableRhythmLayer,
@@ -96,9 +105,37 @@ const HARMONY_HEADER_EXTRA = 126;
 const RHYTHM_HEADER_EXTRA = 78;
 
 /**
- * The collapsed bar over the instrument. It carries the library's identity for
- * the side, not a SAVE control: saving lands in step 01.8, and a button that
- * did nothing would be a worse placeholder than no button.
+ * Why a store can refuse to save, in the two registers the bar needs: a word
+ * small enough to sit where the button would, and a sentence a screen reader
+ * can read. `null` means the store is ready and SAVE is a real control.
+ *
+ * On native the store answers `unsupported`, and the bar says so instead of
+ * offering a button that would do nothing (§7.4).
+ */
+interface SaveUnavailable {
+  short: string;
+  detail: string;
+}
+
+function saveUnavailability(status: LibraryStatus): SaveUnavailable | null {
+  if (status === 'ready') return null;
+  if (status === 'loading') {
+    return { short: 'CHECKING…', detail: 'The library is still being read from this device.' };
+  }
+  if (status === 'unsupported') {
+    return {
+      short: 'UNAVAILABLE',
+      detail: 'This device has no store for saved resources, so saving is unavailable here.',
+    };
+  }
+  return {
+    short: 'UNAVAILABLE',
+    detail: 'The library could not be read, so saving is unavailable until that is resolved.',
+  };
+}
+
+/**
+ * The collapsed bar over the instrument: the library's identity for the side.
  *
  * `count` is null until the store answers, and stays null when it cannot: a
  * `· 0` on an unsupported or failed store would claim an empty library.
@@ -106,7 +143,7 @@ const RHYTHM_HEADER_EXTRA = 78;
 function LibraryBar({ count, label }: { count: number | null; label: string }) {
   return (
     <View style={styles.libraryBar}>
-      <Text style={styles.libraryBarText}>
+      <Text numberOfLines={1} style={styles.libraryBarText}>
         {label}
         {count === null ? '' : ` · ${count}`}
       </Text>
@@ -115,18 +152,95 @@ function LibraryBar({ count, label }: { count: number | null; label: string }) {
 }
 
 /**
- * The metadata sheet and its two dialogs are one flow, not three components
- * with three open flags: the confirmation is a step *inside* editing, and
- * cancelling it must return to the form with the user's typing intact rather
- * than close everything (§7.3).
+ * SAVE for the side that is on screen, beside the transport.
+ *
+ * It lives here rather than in the collapsed library bar because that bar only
+ * fades in at the very end of the scroll: with an empty library — the first-run
+ * case, where saving is the whole point — the control existed but was
+ * effectively invisible. The transport row is on screen at every scroll
+ * position and on both pages, so the action that turns work into a saved
+ * resource is always one tap away.
+ */
+function SaveControl({
+  onSave,
+  type,
+  unavailable,
+}: {
+  onSave: (type: LibraryResourceType) => void;
+  type: LibraryResourceType;
+  unavailable: SaveUnavailable | null;
+}) {
+  if (unavailable !== null) {
+    // Not a disabled button: a control that cannot act is not offered at all,
+    // and the reason is stated where the control would have been.
+    return (
+      <View
+        accessibilityLabel={`Saving unavailable. ${unavailable.detail}`}
+        accessibilityRole="text"
+        style={styles.librarySaveOff}
+      >
+        <Text numberOfLines={1} style={styles.librarySaveOffLabel}>
+          {unavailable.short}
+        </Text>
+      </View>
+    );
+  }
+  return (
+    <Pressable
+      accessibilityLabel={`Save ${type}`}
+      accessibilityRole="button"
+      hitSlop={8}
+      onPress={() => onSave(type)}
+      style={({ pressed }) => [styles.librarySave, pressed && styles.librarySavePressed]}
+    >
+      <Text style={styles.librarySaveLabel}>SAVE</Text>
+    </Pressable>
+  );
+}
+
+/**
+ * What the flow is trying to achieve, which decides the sheet's title, what the
+ * confirmation asks, and which write runs when it is confirmed. Kept separate
+ * from `stage` because the same form serves three different outcomes.
+ */
+type MetadataIntent = 'new' | 'save-as-new' | 'overwrite' | 'edit-metadata';
+
+/**
+ * The metadata sheet and its dialogs are one flow, not five components with
+ * five open flags: the confirmation is a step *inside* editing, and cancelling
+ * it must return to the form with the user's typing intact rather than close
+ * everything (§7.3).
+ *
+ * `error` is a stage of its own rather than a banner because a storage failure
+ * must not be dismissable by a stray tap, and because returning from it has to
+ * land back on the form the user had filled in, untouched (§7.2).
  */
 interface MetadataFlow {
   draft: LibraryMetadataDraft | null;
+  error: string | null;
+  intent: MetadataIntent;
   record: LibraryRecord | null;
-  stage: 'closed' | 'form' | 'confirm' | 'delete';
+  side: LibraryResourceType;
+  stage: 'closed' | 'choose' | 'form' | 'confirm' | 'delete' | 'error';
 }
 
-const CLOSED_METADATA_FLOW: MetadataFlow = { draft: null, record: null, stage: 'closed' };
+const CLOSED_METADATA_FLOW: MetadataFlow = {
+  draft: null,
+  error: null,
+  intent: 'new',
+  record: null,
+  side: 'harmony',
+  stage: 'closed',
+};
+
+/**
+ * Where dismissing a failure returns to. An overwrite is decided in a dialog
+ * with no form behind it, so it returns to that dialog; everything else has the
+ * sheet open underneath and returns there.
+ */
+function returnStageFor(intent: MetadataIntent): MetadataFlow['stage'] {
+  return intent === 'overwrite' ? 'choose' : 'form';
+}
 
 /** Prefill for a resource that has never been saved (§7.1). */
 const DEFAULT_METADATA_DRAFT: LibraryMetadataDraft = {
@@ -222,14 +336,18 @@ export default function Page() {
   // lose its title on the first frame of the exit.
   const [metadataFlow, setMetadataFlow] = useState<MetadataFlow>(CLOSED_METADATA_FLOW);
   const metadataRecord = metadataFlow.record;
+  const metadataIntent = metadataFlow.intent;
+  // One write at a time. Two taps on SAVE before the first promise settles
+  // would otherwise store the same idea twice under two different ids.
+  const writeInFlight = useRef(false);
   // Memoized because the sheet restores these values whenever it opens: a new
   // object every render would reset the form under the user's typing.
   const metadataInitial = useMemo<LibraryMetadataDraft>(
     () =>
-      metadataRecord === null
+      metadataRecord === null || metadataIntent === 'new'
         ? DEFAULT_METADATA_DRAFT
         : { name: metadataRecord.name, category: metadataRecord.category },
-    [metadataRecord],
+    [metadataIntent, metadataRecord],
   );
 
   useEffect(() => {
@@ -439,7 +557,14 @@ export default function Page() {
 
   const handleLibraryMetadata = useCallback((record: LibraryRecord): void => {
     setLibraryNotice(null);
-    setMetadataFlow({ draft: null, record, stage: 'form' });
+    setMetadataFlow({
+      draft: null,
+      error: null,
+      intent: 'edit-metadata',
+      record,
+      side: record.type,
+      stage: 'form',
+    });
   }, []);
 
   const handleMetadataClose = useCallback((): void => {
@@ -460,19 +585,236 @@ export default function Page() {
     setMetadataFlow((flow) => ({ ...flow, stage: 'form' }));
   }, []);
 
-  // Step 01.7 builds the sheet and the dialogs; step 01.8 is what makes a
-  // confirmed decision reach storage. Until then the confirmation closes the
-  // flow and says so, because the alternative — a SAVE that appears to work —
-  // is the one outcome the phase forbids.
-  const confirmMetadataDecision = (what: string): void => {
-    if (metadataRecord !== null) {
-      setLibraryNotice({
-        type: metadataRecord.type,
-        message: `${what} “${metadataRecord.name}” is not connected yet — storage is wired in step 01.8.`,
+  /**
+   * A failure is dismissed back to whatever the user was doing, with the form
+   * and the editor exactly as they were. Nothing was written, so there is
+   * nothing to reconcile — only a decision to retry or abandon (§7.2, V-10).
+   */
+  const handleMetadataErrorDismiss = useCallback((): void => {
+    setMetadataFlow((flow) => ({ ...flow, error: null, stage: returnStageFor(flow.intent) }));
+  }, []);
+
+  /**
+   * The musical identity of a side in the shape the library stores. Built at
+   * the moment of writing rather than when the flow opened: what is saved is
+   * what is in the editor, and the two can differ by a whole form's worth of
+   * typing time.
+   */
+  const buildSaveInput = useCallback(
+    (type: LibraryResourceType, metadata: LibrarySaveMetadata): LibrarySaveInput =>
+      type === 'harmony'
+        ? {
+            ...metadata,
+            type: 'harmony',
+            snapshot: normalizeHarmonySnapshot({
+              bpm,
+              rootPc: selectedScale.rootPc,
+              mode: selectedScale.mode,
+              entries: sequence.map((entry) => ({
+                rootPc: entry.face.rootPc,
+                quality: entry.face.quality,
+                duration: entry.duration,
+                muted: entry.muted,
+              })),
+            }),
+          }
+        : {
+            ...metadata,
+            type: 'rhythm',
+            snapshot: normalizeRhythmSnapshot({
+              bpm,
+              layers: rhythmLayers.map((layer) => ({
+                role: layer.role,
+                steps: layer.steps,
+                soundId: layer.soundId,
+              })),
+            }),
+          },
+    [bpm, rhythmLayers, selectedScale, sequence],
+  );
+
+  /**
+   * Payload validation accepts an empty harmony, so nothing downstream would
+   * stop a silent record from being stored. A row that plays nothing is not a
+   * resource, so the refusal belongs here, before the flow even opens.
+   */
+  const saveRefusal = useCallback(
+    (type: LibraryResourceType): string | null => {
+      if (type === 'harmony' && sequence.length === 0) {
+        return 'Add at least one chord before saving this harmony.';
+      }
+      if (type === 'rhythm' && rhythmLayers.every((layer) => layer.steps.every((step) => !step))) {
+        return 'Turn on at least one step before saving this rhythm.';
+      }
+      return null;
+    },
+    [rhythmLayers, sequence.length],
+  );
+
+  /**
+   * Every write goes through here so that the two rules the phase is strict
+   * about hold in one place: only a confirmed write reports success, and a
+   * failure changes nothing but the message on screen.
+   */
+  const runLibraryWrite = useCallback(
+    async (
+      side: LibraryResourceType,
+      operation: () => Promise<{ ok: true } | { ok: false; message: string }>,
+      success: string,
+    ): Promise<void> => {
+      if (writeInFlight.current) return;
+      writeInFlight.current = true;
+      try {
+        const result = await operation();
+        if (!result.ok) {
+          setMetadataFlow((flow) => ({ ...flow, error: result.message, stage: 'error' }));
+          return;
+        }
+        setLibraryNotice({ type: side, message: success });
+        // The record and draft stay put: the sheet animates out over ~190 ms
+        // and would lose its title on the first frame of the exit without them.
+        setMetadataFlow((flow) => ({ ...flow, stage: 'closed' }));
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      } finally {
+        writeInFlight.current = false;
+      }
+    },
+    [],
+  );
+
+  const handleSavePress = useCallback(
+    (type: LibraryResourceType): void => {
+      const refusal = saveRefusal(type);
+      if (refusal !== null) {
+        setLibraryNotice({ type, message: refusal });
+        return;
+      }
+      setLibraryNotice(null);
+      const loadedId = type === 'harmony' ? library.harmony.loadedId : library.rhythm.loadedId;
+      const loaded =
+        loadedId === null ? null : (library.records.find((item) => item.id === loadedId) ?? null);
+      if (loaded === null) {
+        setMetadataFlow({
+          draft: null,
+          error: null,
+          intent: 'new',
+          record: null,
+          side: type,
+          stage: 'form',
+        });
+        return;
+      }
+      // Already saved: replacing or branching is decided first, so the form is
+      // only asked for by the branch that actually needs one (§7.1).
+      setMetadataFlow({
+        draft: null,
+        error: null,
+        intent: 'overwrite',
+        record: loaded,
+        side: type,
+        stage: 'choose',
       });
+    },
+    [library.harmony.loadedId, library.records, library.rhythm.loadedId, saveRefusal],
+  );
+
+  /** Overwrite is confirmed by this dialog itself: no second question (§7.1). */
+  const handleOverwriteConfirm = useCallback((): void => {
+    const record = metadataFlow.record;
+    if (record === null) return;
+    void runLibraryWrite(
+      record.type,
+      () =>
+        library.overwrite(
+          record.id,
+          buildSaveInput(record.type, { name: record.name, category: record.category }),
+        ),
+      `Replaced “${record.name}” with what is in the editor.`,
+    );
+  }, [buildSaveInput, library, metadataFlow.record, runLibraryWrite]);
+
+  const saveUnavailable = useMemo(() => saveUnavailability(library.status), [library.status]);
+
+  const handleSaveAsNew = useCallback((): void => {
+    setMetadataFlow((flow) => ({ ...flow, draft: null, intent: 'save-as-new', stage: 'form' }));
+  }, []);
+
+  const handleMetadataConfirm = useCallback((): void => {
+    const draft = metadataFlow.draft;
+    if (draft === null) return;
+    const metadata: LibrarySaveMetadata = { name: draft.name.trim(), category: draft.category };
+    if (metadataFlow.intent === 'edit-metadata') {
+      const record = metadataFlow.record;
+      if (record === null) return;
+      // Metadata only: the payload, the BPM and createdAt are not part of this
+      // write, so an edit can never quietly rewrite the music (§7.3).
+      void runLibraryWrite(
+        record.type,
+        () => library.updateMetadata(record.id, metadata),
+        `Updated the details for “${metadata.name}”.`,
+      );
+      return;
     }
-    handleMetadataClose();
-  };
+    const side = metadataFlow.side;
+    void runLibraryWrite(
+      side,
+      () => library.saveNew(buildSaveInput(side, metadata)),
+      `Saved “${metadata.name}” to your library.`,
+    );
+  }, [
+    buildSaveInput,
+    library,
+    metadataFlow.draft,
+    metadataFlow.intent,
+    metadataFlow.record,
+    metadataFlow.side,
+    runLibraryWrite,
+  ]);
+
+  const handleDeleteConfirm = useCallback((): void => {
+    const record = metadataFlow.record;
+    if (record === null) return;
+    const loadedId =
+      record.type === 'harmony' ? library.harmony.loadedId : library.rhythm.loadedId;
+    const wasLoaded = loadedId === record.id;
+    void runLibraryWrite(
+      record.type,
+      () => library.remove(record.id),
+      wasLoaded
+        ? `Deleted “${record.name}”. Its music is still open in the editor as unsaved content.`
+        : `Deleted “${record.name}”.`,
+    );
+  }, [library, metadataFlow.record, runLibraryWrite]);
+
+  // The sheet stays mounted under its own dialogs — a confirmation, a delete
+  // question and a failure are all steps inside editing, and the form has to be
+  // still there when one of them is cancelled. An overwrite failure is the
+  // exception: that decision was made in a dialog with no form behind it.
+  const metadataSheetVisible =
+    metadataFlow.stage === 'form' ||
+    metadataFlow.stage === 'confirm' ||
+    metadataFlow.stage === 'delete' ||
+    (metadataFlow.stage === 'error' && returnStageFor(metadataFlow.intent) === 'form');
+  const metadataTitle =
+    metadataIntent === 'edit-metadata'
+      ? `Edit ${metadataFlow.side}`
+      : metadataIntent === 'save-as-new'
+        ? `Save ${metadataFlow.side} as new`
+        : `Save ${metadataFlow.side}`;
+  const metadataDraftName = metadataFlow.draft === null ? '' : metadataFlow.draft.name.trim();
+  const metadataDraftCategory =
+    metadataFlow.draft === null ? '' : metadataFlow.draft.category.name;
+  const confirmLabel = metadataIntent === 'edit-metadata' ? 'SAVE DETAILS' : 'SAVE';
+  const confirmTitle =
+    metadataIntent === 'edit-metadata' ? 'Save these details?' : 'Save to your library?';
+  const confirmMessage =
+    metadataFlow.draft === null
+      ? ''
+      : metadataIntent === 'edit-metadata'
+        ? `“${metadataDraftName}” will be filed under ${metadataDraftCategory}. The music itself is not changed.`
+        : metadataIntent === 'save-as-new' && metadataRecord !== null
+          ? `“${metadataDraftName}” will be saved under ${metadataDraftCategory} as a new resource. “${metadataRecord.name}” is left exactly as it is.`
+          : `“${metadataDraftName}” will be saved under ${metadataDraftCategory}, with the ${metadataFlow.side} that is in the editor now.`;
 
   const handleScaleSelect = useCallback((option: ScaleCarouselOption): void => {
     setSelectedScale((current) => {
@@ -944,6 +1286,11 @@ export default function Page() {
             </View>
           </StackedChips.Content>
         </StackedChips>
+        <SaveControl
+          onSave={handleSavePress}
+          type={view}
+          unavailable={saveUnavailable}
+        />
       </View>
       <RhythmCaptureDialog
         onApply={handleRhythmCaptureApply}
@@ -961,25 +1308,57 @@ export default function Page() {
         onStopPreview={handleHarmonyCapturePreviewStop}
         visible={harmonyCaptureDialogOpen}
       />
-      {metadataRecord === null ? null : (
-        <LibraryMetadataSheet
-          initial={metadataInitial}
-          onClose={handleMetadataClose}
-          onContinue={handleMetadataContinue}
-          onRequestDelete={handleMetadataDeleteRequest}
-          title={`Edit ${metadataRecord.type}`}
-          topmost={metadataFlow.stage === 'form'}
-          visible={metadataFlow.stage !== 'closed'}
-        />
-      )}
-      {/* Two dialogs rather than one with switching content: a single instance
-          would swap its question to the other one's mid fade-out. */}
+      <LibraryMetadataSheet
+        initial={metadataInitial}
+        onClose={handleMetadataClose}
+        onContinue={handleMetadataContinue}
+        // Deleting is offered only where it belongs: while editing an existing
+        // resource, not while naming one that does not exist yet.
+        {...(metadataIntent === 'edit-metadata' && metadataRecord !== null
+          ? { onRequestDelete: handleMetadataDeleteRequest }
+          : {})}
+        title={metadataTitle}
+        topmost={metadataFlow.stage === 'form'}
+        visible={metadataSheetVisible}
+      />
+      {/* Separate dialogs rather than one with switching content: a single
+          instance would swap its question to the other one's mid fade-out. */}
+      <LibraryConfirmDialog
+        actions={[
+          {
+            id: 'overwrite',
+            label: 'OVERWRITE',
+            onPress: handleOverwriteConfirm,
+            tone: 'primary',
+          },
+          {
+            id: 'save-as-new',
+            label: 'SAVE AS NEW',
+            onPress: handleSaveAsNew,
+            tone: 'default',
+          },
+          {
+            id: 'cancel',
+            label: 'CANCEL',
+            onPress: handleMetadataClose,
+            tone: 'default',
+          },
+        ]}
+        message={
+          metadataRecord === null
+            ? ''
+            : `“${metadataRecord.name}” is already in your library. Overwriting replaces its music with what is in the editor now; saving as new keeps both.`
+        }
+        onDismiss={handleMetadataClose}
+        title="This one is already saved"
+        visible={metadataFlow.stage === 'choose'}
+      />
       <LibraryConfirmDialog
         actions={[
           {
             id: 'save',
-            label: 'SAVE DETAILS',
-            onPress: () => confirmMetadataDecision('Saving changes to'),
+            label: confirmLabel,
+            onPress: handleMetadataConfirm,
             tone: 'primary',
           },
           {
@@ -989,13 +1368,9 @@ export default function Page() {
             tone: 'default',
           },
         ]}
-        message={
-          metadataFlow.draft === null
-            ? ''
-            : `“${metadataFlow.draft.name}” will be filed under ${metadataFlow.draft.category.name}. The music itself is not changed.`
-        }
+        message={confirmMessage}
         onDismiss={handleMetadataBackToForm}
-        title="Save these details?"
+        title={confirmTitle}
         visible={metadataFlow.stage === 'confirm'}
       />
       <LibraryConfirmDialog
@@ -1003,7 +1378,7 @@ export default function Page() {
           {
             id: 'delete',
             label: 'DELETE',
-            onPress: () => confirmMetadataDecision('Deleting'),
+            onPress: handleDeleteConfirm,
             tone: 'destructive',
           },
           {
@@ -1021,6 +1396,16 @@ export default function Page() {
         onDismiss={handleMetadataBackToForm}
         title="Delete this resource?"
         visible={metadataFlow.stage === 'delete'}
+      />
+      {/* Not dismissible: a failure message that a stray tap on the backdrop
+          could erase is a failure the user never has to have read (§7.2). */}
+      <LibraryConfirmDialog
+        actions={[{ id: 'back', label: 'BACK', onPress: handleMetadataErrorDismiss, tone: 'default' }]}
+        dismissible={false}
+        message={metadataFlow.error ?? ''}
+        onDismiss={handleMetadataErrorDismiss}
+        title="Nothing was changed"
+        visible={metadataFlow.stage === 'error'}
       />
     </SafeAreaView>
   );
@@ -1161,14 +1546,41 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   libraryBar: {
+    alignItems: 'center',
     backgroundColor: '#0b0d16',
     borderBottomColor: '#1b1f2e',
     borderBottomWidth: 1,
     flex: 1,
-    justifyContent: 'center',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
     paddingHorizontal: 12,
   },
-  libraryBarText: { color: '#697184', fontSize: 9, fontWeight: '700', letterSpacing: 1.7 },
+  libraryBarText: {
+    color: '#697184',
+    flexShrink: 1,
+    fontSize: 9,
+    fontWeight: '700',
+    letterSpacing: 1.7,
+  },
+  // Same 44 px target and pill shape as the transport chip it sits beside.
+  librarySave: {
+    alignItems: 'center',
+    backgroundColor: '#8AA0FF',
+    borderRadius: 999,
+    justifyContent: 'center',
+    marginLeft: 12,
+    minHeight: 44,
+    paddingHorizontal: 22,
+  },
+  librarySavePressed: { opacity: 0.75 },
+  librarySaveLabel: { color: '#08090C', fontSize: 10, fontWeight: '900', letterSpacing: 1.2 },
+  librarySaveOff: { justifyContent: 'center', marginLeft: 12, maxWidth: 130, minHeight: 44 },
+  librarySaveOffLabel: {
+    color: '#4d5464',
+    fontSize: 8.5,
+    fontWeight: '900',
+    letterSpacing: 1.2,
+  },
   // Opaque on purpose: the header trails the scroll, so the content that rides
   // over it must cover it. Transparent content lets the instrument show through
   // the rows mid-scroll.
@@ -1180,7 +1592,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingTop: 12,
   },
-  controls: { alignItems: 'flex-start', paddingHorizontal: 18, paddingTop: 7, paddingBottom: 14 },
+  controls: {
+    alignItems: 'flex-end',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingBottom: 14,
+    paddingHorizontal: 18,
+    paddingTop: 7,
+  },
   chip: {
     minWidth: 116,
     minHeight: 44,

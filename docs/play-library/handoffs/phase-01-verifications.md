@@ -1,8 +1,9 @@
 # play-library Phase 01 — in-phase blocking verifications
 
-Living record of the two verifications that `docs/play-library/phases/phase-01.md`
+Living record of the verifications that `docs/play-library/phases/phase-01.md`
 requires to be performed **during** the phase and recorded with the actual
-observation. The final `phase-01-handoff.md` (step 01.11) cites this file.
+observation — V-A and V-B at 01.6, then one section per step that carries its own
+blocking checks. The final `phase-01-handoff.md` (step 01.11) cites this file.
 
 Performed at step 01.6, 2026-08-01, on the Expo web dev build
 (`react-native-web` 0.21) in headless Chrome driven over the Chrome DevTools
@@ -296,6 +297,156 @@ later manual pass before 01.8 needs the same scaffold again.
 
 The sheet and both dialogs still need the same **screen-reader pass** that V-B
 is waiting on.
+
+---
+
+## V-D — save, overwrite, save as new, edit, delete (step 01.8, inventory §7)
+
+Performed 2026-08-02 on the same harness (headless Chrome over CDP, 390×844,
+`deviceScaleFactor` 2), in three scripted runs of **64 assertions, all passing**.
+Every run starts from `localStorage.clear()` and builds its fixtures the way a
+user would — tapping chords, typing into the sheet, confirming the dialog —
+rather than writing records directly, so the flows under test are the ones that
+produced the data being asserted on.
+
+### What was built
+
+SAVE sits beside the transport, always on screen, acting on the side that is
+showing; the sticky summary bar keeps the label and count. The page owns one
+flow state machine (`closed → choose → form → confirm → delete → error`)
+that every write goes through. Nothing writes without a confirmed dialog action.
+Concurrent writes are impossible: a single in-flight guard drops a second
+confirmation while the first is still running.
+
+- **New resource:** SAVE → sheet → CONTINUE → *"Save to your library?"* → SAVE.
+- **Already saved:** SAVE → *"This one is already saved"* → OVERWRITE (confirmed
+  in that same dialog, no second step) / SAVE AS NEW (sheet prefilled) / CANCEL.
+- **Edit details:** ⋯ → the same sheet → CONTINUE → *"Save these details?"* →
+  SAVE DETAILS.
+- **Delete:** only from inside the sheet, through its own destructive dialog.
+- **Failure:** one non-dismissible dialog, *"Nothing was changed"*, whose single
+  BACK action returns to the exact question or form the user was in.
+
+### Verified in the browser, flow by flow
+
+**V-01 — create and persist (`v018-a`, `v018-c`).** A harmony typed as
+`Verse loop` / `DRAFTS` is stored with the three chords that were in the editor
+(`C, Am, F`), both timestamps, and the metadata as typed; the success notice
+appears only after the write. It **survives a reload** and is listed again. The
+rhythm side stores the same way, with the layers as played
+(`pulse:4, click:5, air:3` active steps) and its own BPM.
+
+**V-02 — overwrite (`v018-a`).** After adding a fourth chord, OVERWRITE keeps
+one record on the same `id`, **preserves `createdAt`**, advances `updatedAt`
+(`…243955 → …247378`), replaces the payload with the four-chord sequence, and
+leaves name and category untouched.
+
+**V-03 — save as new (`v018-a`).** The sheet opens prefilled with the original's
+name; the confirmation states *"…will be saved under DRAFTS as a new resource.
+"Verse loop" is left exactly as it is."*; both records end up present, the copy
+with a new `id` and a new `createdAt`, and the original's payload **and**
+`updatedAt` byte-identical to before.
+
+**Edit metadata (`v018-b`).** Renaming to `Renamed idea` / `KEEPERS` changes name
+and category and advances `updatedAt`, while `createdAt`, the payload and the BPM
+are unchanged — the promise the dialog makes, *"The music itself is not
+changed."*, checked against storage rather than against the copy.
+
+**V-07 — delete the loaded resource (`v018-b`).** After DELETE the record is gone
+(0 records), the notice says the music is *"still open in the editor as unsaved
+content"*, and the editor still reads `READY · 3 CHORDS`. The sheet the delete
+was confirmed from closes on its own (516 ms), and only then is the next
+assertion made: pressing SAVE opens **SAVE HARMONY**, offers **no overwrite**,
+and the form carries the default suggestion `Idea` rather than the deleted
+record's name — the side really did become new, unsaved content. (The first
+version of this check asserted through the sheet that was still fading out and
+would have passed on a page that did nothing at all; it was rewritten to wait
+for the close first.)
+
+**V-08 — storage failure (`v018-b`).** With `localStorage.setItem` throwing
+`QuotaExceededError`, a confirmed OVERWRITE shows *"Nothing was changed / Browser
+storage is full, so this resource was not saved."*, storage is byte-identical to
+before, **no success message appears**, and neither Escape nor a backdrop tap
+dismisses the dialog. BACK returns to *"This one is already saved"*, CANCEL
+leaves the editor intact at `READY · 3 CHORDS`. Repeated from inside the form,
+BACK returns to the sheet with the typing still there (`Typed but unsaved`).
+
+**V-10 — the 200-record cap (`v018-b`, `v018-c`).** At 200 harmonies a confirmed
+SAVE is refused with *"The library is full. Delete a resource before saving
+another."*; **nothing is evicted** (still exactly 200) and the new resource is
+not stored. With the harmony side full, the rhythm side still saves normally and
+shows no cap message — the cap is per side, as the unit tests specify.
+
+### A product decision this step made
+
+`validateHarmonyPayload` accepts `entries: []`, so nothing in the store stops an
+empty save. Saving an empty side is refused in the page instead — *"Add at least
+one chord before saving this harmony."* and *"Turn on at least one step before
+saving this rhythm."* — with nothing written. This is a judgement call, not
+something §7 states; flagged for the Pilot to keep or drop.
+
+### Two defects found and fixed in the save flow
+
+1. **The collapsed bar could never appear.** The parallax overlay stays
+   `pointer-events: none` until the header is scrolled past, and collapse needs
+   `headerHeight + contentHeight − paneHeight ≥ headerHeight − overlayHeight`.
+   With an empty or nearly empty library the content is too short to scroll that
+   far — measured `scrollTop` maxed at 110 against a 456 threshold — so the bar
+   and anything in it stayed permanently out of reach.
+   `components/parallax-header-scroll.tsx` now floors the content at
+   `paneHeight − overlayHeight`, so any pane can be scrolled into its collapsed
+   state.
+2. **SAVE was where nobody would find it.** With defect 1 fixed the control was
+   reachable, but only at the very last pixel of scroll: measured at 390×844 with
+   an empty library, `opacity` was 0 at 0 %, 25 %, 50 % and 75 % of the pane's
+   502 px range and reached 1 only at 100 %. The Pilot found this immediately on
+   a phone — *"no tengo botón para guardar ni armonía ni ritmo"* — which is the
+   correct verdict: a control that only exists at the bottom of a scroll, on a
+   screen whose top half is the instrument you have just been playing, is not
+   offered at all. **SAVE now sits beside the transport**, in the row that is on
+   screen at every scroll position and on both pages, and saves the side that is
+   showing (`SaveControl` in `src/app/index.tsx`); the collapsed bar goes back to
+   label and count only, which also keeps V-B's no-duplicate-names rule.
+   phase-01.md says the button "lives in the header area beside the
+   creation/playback controls, in the sticky summary bar" — the two halves of
+   that sentence point at different places, and this took the first half, since
+   the second one measurably fails. Flagged for the Pilot.
+
+### The adaptation record for this step (AGENTS.md §14.5)
+
+This step introduces **no new adapted ReactICX component**. It composes the
+surfaces adapted in 01.6 and 01.7 (bottom sheet, dialog, sticky bar) and adds
+plain `Pressable` controls; the §14.5 records for those components in V-C stand
+unchanged. No parity claim is made for the flows themselves — they follow
+inventory §7, which is this repository's own specification.
+
+### Environment notes — not product defects
+
+- **A dispatched Escape drops the page out of Chrome's foreground timer class.**
+  `setTimeout`, `setInterval` and `requestIdleCallback` all stop while
+  `requestAnimationFrame` keeps running at 60 fps, and `visibilityState` still
+  reports `visible`, so every timer-gated unmount in the app looks stuck. Proven
+  with counter canaries plus a control run on `about:blank` (which does not
+  freeze), and undone by `Page.bringToFront` + `Emulation.setFocusEmulationEnabled`.
+  The harness now re-foregrounds after each key press and while polling. This is
+  the same family of artifact recorded in V-C; nothing in the app was changed
+  for it.
+- **The sheet mounts before it finishes sliding up**, so for a few frames its
+  lower controls are still below the viewport and a synthetic click at their
+  measured position lands outside the window. The harness now waits for the last
+  control to be fully on screen. A human tapping a visible button is unaffected.
+- **One tap on ⋯ in a long run did not open the sheet** and the retry did. A
+  dedicated probe reopened the same sheet at 300 ms, 1 s and 2.5 s after closing
+  it, three times out of three, so this is recorded as a harness mis-click
+  (measure and dispatch are separate steps, and a notice banner clearing between
+  them shifts the rows), not as a swallowed first tap. Worth a second look if it
+  ever shows up on a device.
+
+### Not yet done after this step
+
+Load and the dirty indicator are step 01.9, so V-04 is untouched here. V-05,
+V-06 (quick-play), V-09 in a browser, and V-11..V-14 for these flows remain, as
+does the **screen-reader pass** V-B and V-C are waiting on.
 
 ---
 
