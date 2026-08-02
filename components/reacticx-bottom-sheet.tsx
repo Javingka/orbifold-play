@@ -18,6 +18,13 @@ interface Props {
   backdropOpacity?: number;
   children: React.ReactNode;
   height: number;
+  /**
+   * What this sheet is, for the backdrop and drag-handle labels. It defaulted
+   * to the chord editor while that was the only caller; the library metadata
+   * form (step 01.7) is the second, and "Close chord editor" would be a lie
+   * there.
+   */
+  label?: string;
   onClose: () => void;
   visible: boolean;
 }
@@ -29,6 +36,7 @@ export function ReacticxBottomSheet({
   backdropOpacity = 0.18,
   children,
   height,
+  label = 'chord editor',
   onClose,
   visible,
 }: Props) {
@@ -80,8 +88,11 @@ export function ReacticxBottomSheet({
     <View pointerEvents={visible ? 'box-none' : 'none'} style={styles.layer}>
       {enableBackdrop ? (
         <Animated.View style={[styles.backdrop, backdropStyle]}>
+          {/* "Dismiss", not "Close": the sheet's own header button is the one
+              called "Close <label>", and two controls answering to the same
+              name is a screen-reader defect, not a synonym. */}
           <Pressable
-            accessibilityLabel="Close chord editor"
+            accessibilityLabel={`Dismiss ${label}`}
             accessibilityRole="button"
             onPress={onClose}
             style={StyleSheet.absoluteFill}
@@ -93,7 +104,7 @@ export function ReacticxBottomSheet({
         style={[styles.sheet, { height }, sheetStyle]}
       >
         <GestureDetector gesture={drag}>
-          <View accessibilityLabel="Drag down to close chord editor" style={styles.handleArea}>
+          <View accessibilityLabel={`Drag down to close ${label}`} style={styles.handleArea}>
             <View style={styles.handle} />
           </View>
         </GestureDetector>

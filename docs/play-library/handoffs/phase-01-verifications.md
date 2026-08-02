@@ -174,6 +174,131 @@ button, then the edit button, and no duplicate reading of the name or date.
 
 ---
 
+## V-C — metadata sheet and confirmation dialog (step 01.7, inventory §7, §12.4)
+
+### What was built, and what it deliberately cannot do
+
+`components/library-metadata-sheet.tsx` is one form for all three metadata
+entries (save-new, save-as-new, edit-details) and `components/library-confirm-dialog.tsx`
+is the confirmation surface for every decision that would change stored data.
+**Neither writes anything.** CONTINUE hands a draft back to the page; the
+dialogs only ask. Confirming shows an explicit placeholder — *"Saving changes to
+"Idea 1" is not connected yet — storage is wired in step 01.8."* — because a
+step that cannot persist must not look as if it did. Verified below by comparing
+`localStorage` byte for byte before and after a confirmed SAVE DETAILS.
+
+### Verified in the browser (390×844 unless stated)
+
+- **Sheet contents and order:** `Close resource details` → `Name` →
+  `Category name` → the six swatches (`Ember, warm red` … `Graphite, grey`) →
+  `Continue` → `Delete this resource`. **100 interactive elements on the page,
+  0 nested** — V-B's invariant still holds with the sheet open.
+- **Focus on open:** lands on the sheet container (`DIV`, `tabindex="-1"`),
+  inside the sheet — not on the page behind it, and without adding a nameless
+  tab stop.
+- **Tab is trapped:** after 15 Tabs from a sheet with 11 controls, focus has
+  wrapped and is still inside the sheet (`Ember, warm red`).
+- **Escape closes the sheet and returns focus** to `Edit Idea 1`, the ⋯ button
+  that opened it. The closed sheet is **removed from the DOM**, not merely
+  hidden.
+- **Refusal without a name:** CONTINUE with an empty name shows *"Give it a name
+  so you can find it later."* and **opens no dialog**. Errors appear only after
+  CONTINUE has been refused once.
+- **Dialog semantics:** `role="dialog"`, `aria-modal="true"`, content
+  `SAVE DETAILS` → `CANCEL` → `Dismiss: Save these details?`, **0 nested
+  interactive elements**, focus inside the dialog on the prompt so the question
+  is announced before the buttons.
+- **Three ways out, all returning to the form with typing intact** (the name
+  field still read `Renamed idea` in each case): Escape, a backdrop tap, and
+  CANCEL. Focus returns to the button that opened the dialog (`Continue`,
+  `Delete this resource`).
+- **Confirming writes nothing:** after SAVE DETAILS, `localStorage` is
+  identical, the dialog and sheet both close, the list still shows `Idea 1`
+  unrenamed, and the placeholder notice appears.
+- **Delete path:** the DELETE affordance opens a separate destructive dialog —
+  *"Delete this resource? / "Idea 2" is removed from this device and cannot be
+  recovered. Whatever is open in the editor stays where it is."* — CANCEL
+  returns to the form and storage is untouched.
+- **320×568:** the six swatches stay on one row at 30×44 each (44 px tall
+  targets); CONTINUE ends at y=409 and DELETE at y=457 in a 568 px viewport; the
+  dialog card is centred with both 46 px actions fully visible
+  (`v017-sheet-320.png`, `v017-dialog-320.png`).
+- **Reduced motion** (`prefers-reduced-motion: reduce`, set before the reload
+  because `useReducedMotion()` samples at mount): both surfaces open with
+  `opacity 1` and `transform none` — no entrance animation — and Escape still
+  closes the dialog back to the form.
+
+### Four defects this verification found and fixed
+
+1. **Two controls with the same name.** The bottom sheet's backdrop and the
+   sheet's own × both announced *"Close resource details"*. The shared backdrop
+   now says `Dismiss …`; the × keeps `Close …`.
+2. **The dialog's focus trap landed on the backdrop.** react-native-web focuses
+   the *first focusable descendant*, and with the backdrop first in the DOM a
+   screen reader opened the dialog by announcing *"Dismiss, button"* instead of
+   the question. The card is now first in the DOM and lifted with `zIndex`, the
+   backdrop is `focusable={false}`, and the prompt carries `tabIndex={-1}`.
+3. **One Escape closed both layers and discarded the edits.** The sheet's
+   `keydown` listener ran before react-native-web's Modal `keyup` handler, so a
+   single Escape on the dialog also closed the sheet and re-ran its reset
+   effect. The sheet now takes a `topmost` prop and ignores the keyboard while a
+   dialog is open above it.
+4. **A closed sheet left 11 controls in the tab order.** `ReacticxBottomSheet`
+   never unmounts its children; the metadata sheet now keeps its own `mounted`
+   flag and returns `null` once the 180 ms exit has played.
+
+### The adaptation record (AGENTS.md §14.5)
+
+The dialog is adapted from the published ReactICX Dialog. **Kept:** the
+`Modal` + `transparent` + `animationType="none"` shell driven entirely by
+Reanimated, the blurred backdrop over a solid tint, and the perspective /
+rotateX / translateY / scale entrance with a faster exit. **Not kept, with the
+reason recorded in the file header:** the compound
+`Dialog`/`.Trigger`/`.Content`/`.Close` API with its own `useState` (open state
+is a prop here, so the save state machine and the UI cannot disagree about
+whether a write was confirmed); the `TouchableWithoutFeedback` wrappers around
+backdrop and content (they nest interactive elements on web, which is exactly
+what V-B rules out); `animatedProps` blur-intensity animation (on web
+`expo-blur` is a `backdrop-filter`; opacity is animated instead); `skewX` and
+`LinearTransition`. **Added, because the published component has none and
+§12.4 requires them:** reduced-motion support, plus Escape and focus handling —
+the latter comes from `Modal` itself on react-native-web. No parity claim is
+made beyond this list.
+
+### Environment note — not a product defect
+
+Under headless Chrome this dev build routinely delivers a 190 ms `setTimeout`
+about a second late (Skia canvases on a software renderer, plus background-tab
+timer clamping). Every exit here is timer-gated, so an unmount that is correct
+can look stuck. The first reading of "the dialog backdrop does nothing" was this
+and nothing else: instrumenting the effect showed the timer firing 1.1 s late,
+after which the dialog closed normally. The verification harness now waits on a
+condition rather than a fixed delay, and Chrome is launched with
+`--disable-background-timer-throttling`. Nothing in the app was changed for it.
+
+### Device pass — done
+
+The Pilot ran the flow on a phone against the LAN dev server on 2026-08-02 and
+reported it correct: ⋯ opens the sheet, CONTINUE reaches the confirmation, the
+three ways out return to the form, DELETE opens its own destructive dialog, and
+confirming shows the "not connected yet" placeholder. This covers the touch
+behaviour a synthetic mouse event cannot judge — drag-to-dismiss and the 44 px
+swatch targets.
+
+Rows only exist once something is stored, and storing lands in 01.8, so the
+library is empty on any real device today. The pass therefore needed a
+throwaway same-origin page (`public/dev-seed.html`) to put example records in
+`localStorage`. It was **deleted after the pass and never committed**; it
+imported nothing from the app and only wrote the document the store reads. Any
+later manual pass before 01.8 needs the same scaffold again.
+
+### Not yet done
+
+The sheet and both dialogs still need the same **screen-reader pass** that V-B
+is waiting on.
+
+---
+
 ## Other observations from the same session
 
 - **List states exercised live**, not only by reading the code: populated

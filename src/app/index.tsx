@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import * as Haptics from 'expo-haptics';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { SkiaReady } from '@/components/async-skia';
 import { HarmonyCaptureDialog } from '@/components/harmony-capture-dialog';
+import { LibraryConfirmDialog } from '@/components/library-confirm-dialog';
+import {
+  LibraryMetadataSheet,
+  type LibraryMetadataDraft,
+} from '@/components/library-metadata-sheet';
 import { LibrarySection } from '@/components/library-section';
 import { MorphLoader } from '@/components/morph-loader';
 import { ParallaxCarousel } from '@/components/parallax-carousel';
@@ -109,6 +114,26 @@ function LibraryBar({ count, label }: { count: number | null; label: string }) {
   );
 }
 
+/**
+ * The metadata sheet and its two dialogs are one flow, not three components
+ * with three open flags: the confirmation is a step *inside* editing, and
+ * cancelling it must return to the form with the user's typing intact rather
+ * than close everything (§7.3).
+ */
+interface MetadataFlow {
+  draft: LibraryMetadataDraft | null;
+  record: LibraryRecord | null;
+  stage: 'closed' | 'form' | 'confirm' | 'delete';
+}
+
+const CLOSED_METADATA_FLOW: MetadataFlow = { draft: null, record: null, stage: 'closed' };
+
+/** Prefill for a resource that has never been saved (§7.1). */
+const DEFAULT_METADATA_DRAFT: LibraryMetadataDraft = {
+  name: 'Idea',
+  category: { name: 'SKETCHES', colorToken: 'sky' },
+};
+
 type InstrumentView = 'harmony' | 'rhythm';
 type TransportState = 'idle' | 'loading' | 'playing' | 'error';
 type AppRhythmLayer = RhythmOrbitLayer & Omit<PlayableRhythmLayer, 'steps'>;
@@ -191,6 +216,21 @@ export default function Page() {
   } | null>(null);
   const harmonyCount = library.records.filter((record) => record.type === 'harmony').length;
   const rhythmCount = library.records.filter((record) => record.type === 'rhythm').length;
+  // The metadata flow as one value, so the sheet and its two dialogs can never
+  // disagree about which record is being edited. `record` survives closing on
+  // purpose: the sheet animates out over ~180 ms and would otherwise resize and
+  // lose its title on the first frame of the exit.
+  const [metadataFlow, setMetadataFlow] = useState<MetadataFlow>(CLOSED_METADATA_FLOW);
+  const metadataRecord = metadataFlow.record;
+  // Memoized because the sheet restores these values whenever it opens: a new
+  // object every render would reset the form under the user's typing.
+  const metadataInitial = useMemo<LibraryMetadataDraft>(
+    () =>
+      metadataRecord === null
+        ? DEFAULT_METADATA_DRAFT
+        : { name: metadataRecord.name, category: metadataRecord.category },
+    [metadataRecord],
+  );
 
   useEffect(() => {
     prepareStrudelAudio();
@@ -380,10 +420,9 @@ export default function Page() {
     void Haptics.selectionAsync();
   }, []);
 
-  // Step 01.6 lands the list; the three row actions are wired in later steps —
-  // load in 01.9, quick-play in 01.10, the metadata sheet in 01.7. A control
-  // that silently did nothing would read as a broken app, so until then each
-  // one says plainly that it is not connected yet rather than pretending.
+  // Load lands in 01.9 and quick-play in 01.10. A control that silently did
+  // nothing would read as a broken app, so until then each says plainly that it
+  // is not connected yet rather than pretending.
   const handleLibraryLoad = useCallback((record: LibraryRecord): void => {
     setLibraryNotice({
       type: record.type,
@@ -399,11 +438,41 @@ export default function Page() {
   }, []);
 
   const handleLibraryMetadata = useCallback((record: LibraryRecord): void => {
-    setLibraryNotice({
-      type: record.type,
-      message: `Editing “${record.name}” is not connected yet.`,
-    });
+    setLibraryNotice(null);
+    setMetadataFlow({ draft: null, record, stage: 'form' });
   }, []);
+
+  const handleMetadataClose = useCallback((): void => {
+    setMetadataFlow((flow) => ({ ...flow, stage: 'closed' }));
+  }, []);
+
+  /** CONTINUE never writes: it only asks (§7.1 step 5). */
+  const handleMetadataContinue = useCallback((draft: LibraryMetadataDraft): void => {
+    setMetadataFlow((flow) => ({ ...flow, draft, stage: 'confirm' }));
+  }, []);
+
+  const handleMetadataDeleteRequest = useCallback((): void => {
+    setMetadataFlow((flow) => ({ ...flow, stage: 'delete' }));
+  }, []);
+
+  /** Cancelling a dialog returns to the form, not out of it. */
+  const handleMetadataBackToForm = useCallback((): void => {
+    setMetadataFlow((flow) => ({ ...flow, stage: 'form' }));
+  }, []);
+
+  // Step 01.7 builds the sheet and the dialogs; step 01.8 is what makes a
+  // confirmed decision reach storage. Until then the confirmation closes the
+  // flow and says so, because the alternative — a SAVE that appears to work —
+  // is the one outcome the phase forbids.
+  const confirmMetadataDecision = (what: string): void => {
+    if (metadataRecord !== null) {
+      setLibraryNotice({
+        type: metadataRecord.type,
+        message: `${what} “${metadataRecord.name}” is not connected yet — storage is wired in step 01.8.`,
+      });
+    }
+    handleMetadataClose();
+  };
 
   const handleScaleSelect = useCallback((option: ScaleCarouselOption): void => {
     setSelectedScale((current) => {
@@ -891,6 +960,67 @@ export default function Page() {
         onPreview={handleHarmonyCapturePreview}
         onStopPreview={handleHarmonyCapturePreviewStop}
         visible={harmonyCaptureDialogOpen}
+      />
+      {metadataRecord === null ? null : (
+        <LibraryMetadataSheet
+          initial={metadataInitial}
+          onClose={handleMetadataClose}
+          onContinue={handleMetadataContinue}
+          onRequestDelete={handleMetadataDeleteRequest}
+          title={`Edit ${metadataRecord.type}`}
+          topmost={metadataFlow.stage === 'form'}
+          visible={metadataFlow.stage !== 'closed'}
+        />
+      )}
+      {/* Two dialogs rather than one with switching content: a single instance
+          would swap its question to the other one's mid fade-out. */}
+      <LibraryConfirmDialog
+        actions={[
+          {
+            id: 'save',
+            label: 'SAVE DETAILS',
+            onPress: () => confirmMetadataDecision('Saving changes to'),
+            tone: 'primary',
+          },
+          {
+            id: 'cancel',
+            label: 'CANCEL',
+            onPress: handleMetadataBackToForm,
+            tone: 'default',
+          },
+        ]}
+        message={
+          metadataFlow.draft === null
+            ? ''
+            : `“${metadataFlow.draft.name}” will be filed under ${metadataFlow.draft.category.name}. The music itself is not changed.`
+        }
+        onDismiss={handleMetadataBackToForm}
+        title="Save these details?"
+        visible={metadataFlow.stage === 'confirm'}
+      />
+      <LibraryConfirmDialog
+        actions={[
+          {
+            id: 'delete',
+            label: 'DELETE',
+            onPress: () => confirmMetadataDecision('Deleting'),
+            tone: 'destructive',
+          },
+          {
+            id: 'cancel',
+            label: 'CANCEL',
+            onPress: handleMetadataBackToForm,
+            tone: 'default',
+          },
+        ]}
+        message={
+          metadataRecord === null
+            ? ''
+            : `“${metadataRecord.name}” is removed from this device and cannot be recovered. Whatever is open in the editor stays where it is.`
+        }
+        onDismiss={handleMetadataBackToForm}
+        title="Delete this resource?"
+        visible={metadataFlow.stage === 'delete'}
       />
     </SafeAreaView>
   );
