@@ -601,6 +601,109 @@ on.
 
 ---
 
+## V-05 / V-06 — quick-play from the library (step 01.10, inventory §7, §11)
+
+### What was built in 01.10
+
+Quick-play sounds a **saved record**, not the editor. Pressing ▶ on a row builds
+a playback snapshot out of that record alone — its own entries or layers, its
+own saved BPM — and sends it through the same `playbackRequest` token as every
+other playback, so the last request wins and a stale one cannot resurrect
+itself. Pressing ■ on the same row, or the global STOP, silences it.
+
+The step's real content is an **explicit audio source**. Before 01.10 the app
+only knew *that* it was playing; now it knows *what* is playing (`editor`, or a
+record with its id and name), and that one fact is what makes the transport
+label, the row's Stop state and every live re-apply agree with each other. The
+nine live re-apply guards that used to ask `playingRef.current` now ask
+`editorIsSounding()`, so editing a chord while a saved row is sounding no longer
+hijacks the engine — the edit lands in the editor and the row keeps playing.
+
+### Verified in the browser, by measuring the audio graph
+
+`v0110-a.mjs`, 390×844, three seeded records: `Alpha` (harmony, 96 BPM) and two
+rhythms with an **identical pattern** and doubled tempo, `Slow` (84) and `Fast`
+(168). 35 assertions, all PASS.
+
+A Web Audio probe is installed with `Page.addScriptToEvaluateOnNewDocument`,
+before any app script runs: it wraps `AudioBufferSourceNode`, `OscillatorNode`
+and `ConstantSourceNode` `start()`, and proxies the `AudioContext` constructor.
+So "it played" is a count of scheduled voices, not a reading of the app's own
+label — the app is not asked to confirm itself.
+
+- **It sounds.** Quick-playing `Slow` scheduled **21 voices in 2.5 s** with the
+  context in state `running` — all of them sample voices, which is what a rhythm
+  should be made of.
+- **At the saved BPM, not the editor's.** Same pattern, doubled tempo:
+  **5.20 voices/s** for `Slow` (84 BPM) against **10.20 voices/s** for `Fast`
+  (168 BPM) — a ratio of **×1.96** over two five-second windows. The editor sat
+  at 96 BPM throughout and neither reading is near it.
+- **V-06, STOP stops it.** After the global STOP, the counter was reset and the
+  next **2.5 s scheduled exactly 0 voices**. Pressing ■ on the sounding row
+  instead: **0 voices** as well.
+- **V-05, the editor is untouched.** With `Alpha` loaded and one unsaved edit on
+  top, the BPM, the three rhythm readouts, every row label (Loaded / Unsaved
+  changes) and the *entire* stored library JSON were byte-identical before,
+  during and after four quick-plays. End to end — same page, transport idle —
+  the chord count, the unsaved badge and the scale were also exactly as left.
+- **It does not mix in the other side.** The editor's rhythm was on and is
+  sample-based; quick-playing the harmony `Alpha` produced **6 oscillator voices
+  and 0 buffer voices**. Had quick-play merged the editor's current mix, sample
+  voices would have appeared. They did not — measured, not argued.
+- **The engine is not hijacked mid-play.** Adding a chord while `Slow` sounded
+  left the transport on `LIBRARY · "Slow" PLAYING · EDITOR UNCHANGED`, scheduled
+  **13 buffer voices and 0 oscillator voices**, and the added chord was still in
+  the editor afterwards (4 chords → 5).
+- **The transport says which is which.** `LIBRARY · "Slow" PLAYING · EDITOR
+  UNCHANGED` while a row sounds, `HARMONY + RHYTHM PLAYING` when the editor's
+  own PLAY runs (36 voices: 19 buffers + 17 oscillators — both sides).
+- **One thing sounds at a time.** Quick-play on a second row moved the label to
+  `"Fast"` and the first row stopped claiming to play; quick-play started over
+  editor playback took the transport over; the loaded row stayed `Alpha`
+  throughout — loading and sounding never got confused for one another.
+
+### A product decision 01.10 made
+
+**The channel toggles are ignored by quick-play.** H/R mute the editor's mix; a
+quick-played record is not the editor's mix, so muting harmony in the editor
+does not silence a quick-played harmony. The alternative — letting the editor's
+toggles filter a saved record — would make ▶ produce silence for reasons the row
+gives no sign of. Quick-play is "hear what is saved here", so it plays what is
+saved there.
+
+### An honest limit — this is measurement, not listening
+
+Everything above is the audio *graph*: voices scheduled, at what rate, of which
+kind, in a running context. It proves that quick-play reaches the engine, at the
+saved tempo, without dragging the editor in. It does **not** prove the result
+sounds right — wrong samples, a bad mix or an inaudible level would pass every
+assertion here. The Pilot's ear on a device is still required for V-05, and this
+section does not claim otherwise.
+
+### The adaptation record for 01.10 (AGENTS.md §14.5)
+
+No new adapted ReactICX component. The row's sounding state is a style branch on
+the control built in 01.6. The audio source type and the snapshot it feeds are
+this repository's own design, made necessary by the single-engine constraint;
+ReactICX has no equivalent to adapt from and no parity claim is made.
+
+### Not exercised in a browser here after 01.10
+
+- **A record whose chord this build cannot play.** `sequenceFromPayload` returns
+  `null` and the notice says so, but seeding such a record requires a pitch class
+  and quality outside the built faces; only the unit-tested path covers it.
+- **A saved record with nothing audible in it** (all steps zero, or every chord
+  muted): the `hasPlayableAudio` branch is shared with the editor's transport and
+  covered there, not re-driven from a row here.
+
+### Not yet done after 01.10
+
+V-09 in a browser and V-11..V-14 remain, along with the **screen-reader pass**
+now owed for V-B, V-C, V-04 and the row's new `Playing.` / `Stop <name>` states,
+and the device pass on the capture-apply guard.
+
+---
+
 ## Other observations from the same session
 
 - **List states exercised live**, not only by reading the code: populated

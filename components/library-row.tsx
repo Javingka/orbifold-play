@@ -121,7 +121,7 @@ export function LibraryRow({
         accessibilityRole="button"
         accessibilityState={{ selected: isPlaying }}
         onPress={() => onQuickPlay(record)}
-        style={styles.control}
+        style={[styles.control, isPlaying && styles.controlPlaying]}
       >
         <Text style={[styles.controlGlyph, isPlaying && styles.controlGlyphPlaying]}>
           {isPlaying ? '■' : '▶'}
@@ -175,6 +175,11 @@ const styles = StyleSheet.create({
   glyph: { color: '#3c4358', fontSize: 12, paddingRight: 6, width: 18 },
   glyphLoaded: { color: '#AAB5CE' },
   control: { alignItems: 'center', height: 44, justifyContent: 'center', width: 44 },
+  // Sounding is the control's own state, in the rhythm accent; loaded is the
+  // row's, in the neutral one (§11 — the two normally coincide and must still
+  // be told apart). Neither is carried by colour alone: the glyph changes to ■
+  // and the accessible name to "Stop <name>".
+  controlPlaying: { backgroundColor: 'rgba(86, 207, 196, 0.14)', borderRadius: 22 },
   controlGlyph: { color: '#AAB5CE', fontSize: 14 },
   controlGlyphPlaying: { color: '#56cfc4' },
 });

@@ -50,7 +50,12 @@ import {
   type HarmonySequenceEntry,
 } from '@/packages/music-core/src/harmony-sequence';
 import type { HarmonyCaptureAnalysis } from '@/packages/music-core/src/harmony-capture';
-import type { LibraryRecord, LibraryResourceType } from '@/packages/music-core/src/library-record';
+import type {
+  HarmonyPayloadV1,
+  LibraryRecord,
+  LibraryResourceType,
+  RhythmPayloadV1,
+} from '@/packages/music-core/src/library-record';
 import {
   librarySnapshotsEqual,
   normalizeHarmonySnapshot,
@@ -338,6 +343,49 @@ function faceFor(rootPc: number, quality: TonnetzQuality): FiniteTonnetzFace | u
 }
 
 /**
+ * A saved harmony as the editor and the engine both understand it, or `null` if
+ * a stored chord has no face in this build. Loading and quick-play share it so
+ * that what is heard from a row and what is put in the editor can never be
+ * built by two different rules.
+ */
+function sequenceFromPayload(payload: HarmonyPayloadV1): HarmonySequenceEntry[] | null {
+  const entries: HarmonySequenceEntry[] = [];
+  for (const entry of payload.entries) {
+    const face = faceFor(entry.rootPc, entry.quality);
+    if (face === undefined) return null;
+    entries.push({ duration: entry.duration, face, muted: entry.muted });
+  }
+  return entries;
+}
+
+/**
+ * A saved rhythm mapped onto the app's three orbits by role. The identity of an
+ * orbit — colour, label, audio orbit — comes from the app; its music comes
+ * entirely from the record, and a role the record does not carry falls silent
+ * rather than keeping whatever was there.
+ */
+function layersFromPayload(payload: RhythmPayloadV1): AppRhythmLayer[] {
+  const saved = new Map(payload.layers.map((layer) => [layer.role, layer]));
+  return INITIAL_RHYTHM_LAYERS.map((layer) => {
+    const match = saved.get(layer.role);
+    if (match === undefined) return { ...layer, steps: layer.steps.map(() => 0) };
+    return { ...layer, soundId: match.soundId, steps: [...match.steps] };
+  });
+}
+
+/**
+ * What the one engine is currently sounding (§10). There is a single Strudel
+ * instance, so without an explicit source a quick-playing row and the editor
+ * are indistinguishable: an edit made while a row is sounding would silently
+ * replace that row's audio with the editor's, and the transport would still
+ * describe the editor. Every live re-apply is therefore gated on the editor
+ * actually being the source, and the row feedback reads from the same value.
+ */
+type AudioSource = { kind: 'editor' } | { kind: 'record'; id: string; name: string };
+
+const EDITOR_SOURCE: AudioSource = { kind: 'editor' };
+
+/**
  * What a side would lose if its content were replaced.
  *
  * `dirty` is the phase's unsaved-changes state: the editor has drifted from the
@@ -366,10 +414,17 @@ interface DiscardFlow {
 const CLOSED_DISCARD_FLOW: DiscardFlow = { open: false, pending: null };
 
 interface PlaybackSnapshot {
+  /**
+   * The tempo travels with the snapshot instead of being read from state, so
+   * quick-play can sound a record at its saved BPM without the editor's BPM
+   * being changed to achieve it (§01.10).
+   */
+  bpm: number;
   sequence: readonly HarmonySequenceEntry[];
   harmonyIncluded: boolean;
   rhythmIncluded: boolean;
   layers: readonly AppRhythmLayer[];
+  source: AudioSource;
 }
 
 function hasPlayableAudio(snapshot: PlaybackSnapshot): boolean {
@@ -405,6 +460,11 @@ export default function Page() {
   const [audioError, setAudioError] = useState<string | null>(null);
   const playbackRequest = useRef(0);
   const playingRef = useRef(false);
+  // Rendered state for the transport label and the row feedback, plus a ref for
+  // the handlers that have to read it synchronously — the same pairing
+  // `playingRef` already uses, and for the same reason.
+  const [audioSource, setAudioSource] = useState<AudioSource | null>(null);
+  const audioSourceRef = useRef<AudioSource | null>(null);
   const viewRef = useRef<InstrumentView>('harmony');
   const library = useLibrary();
   const [libraryNotice, setLibraryNotice] = useState<{
@@ -438,13 +498,25 @@ export default function Page() {
     return () => stopStrudel();
   }, []);
 
+  const setSounding = useCallback((next: AudioSource | null): void => {
+    audioSourceRef.current = next;
+    setAudioSource(next);
+  }, []);
+
+  /** True only while the editor's own content is what the engine is playing. */
+  const editorIsSounding = useCallback(
+    (): boolean => playingRef.current && audioSourceRef.current?.kind === 'editor',
+    [],
+  );
+
   const stopPlayback = useCallback((): void => {
     playbackRequest.current += 1;
     stopStrudel();
     playingRef.current = false;
+    setSounding(null);
     setAudioError(null);
     setTransport('idle');
-  }, []);
+  }, [setSounding]);
 
   const applyPlayback = useCallback(
     async (snapshot: PlaybackSnapshot): Promise<void> => {
@@ -475,6 +547,7 @@ export default function Page() {
       if (code === 'silence') {
         stopStrudel();
         playingRef.current = false;
+        setSounding(null);
         setAudioError('NO SOUNDS AVAILABLE · ADD NOTES OR ACTIVE RHYTHM');
         setTransport('idle');
         return;
@@ -482,8 +555,12 @@ export default function Page() {
 
       const wasPlaying = playingRef.current;
       setAudioError(null);
+      // Claimed before the engine answers, so the row a user just tapped shows
+      // feedback during the load rather than after it. A request that loses the
+      // token below never gets this far a second time.
+      setSounding(snapshot.source);
       if (!wasPlaying) setTransport('loading');
-      const result = await playStrudel(code, bpm);
+      const result = await playStrudel(code, snapshot.bpm);
       if (request !== playbackRequest.current) return;
 
       if (result.ok) {
@@ -492,22 +569,25 @@ export default function Page() {
       } else {
         stopStrudel();
         playingRef.current = false;
+        setSounding(null);
         setAudioError(result.error ?? 'Unknown audio error');
         setTransport('error');
       }
     },
-    [bpm, stopPlayback],
+    [setSounding],
   );
 
   const currentSnapshot = useCallback(
     (overrides?: Partial<PlaybackSnapshot>): PlaybackSnapshot => ({
+      bpm,
       sequence,
       harmonyIncluded,
       rhythmIncluded,
       layers: rhythmLayers,
+      source: EDITOR_SOURCE,
       ...overrides,
     }),
-    [harmonyIncluded, rhythmIncluded, rhythmLayers, sequence],
+    [bpm, harmonyIncluded, rhythmIncluded, rhythmLayers, sequence],
   );
 
   // The musical identity of each side in the shape the library compares and
@@ -646,7 +726,7 @@ export default function Page() {
     setSelected(face);
     setSequence(nextSequence);
     void Haptics.selectionAsync();
-    if (playingRef.current && harmonyIncluded) {
+    if (editorIsSounding() && harmonyIncluded) {
       void applyPlayback(currentSnapshot({ sequence: nextSequence }));
     }
   };
@@ -655,7 +735,7 @@ export default function Page() {
     const nextSequence = sequence.filter((_, currentIndex) => currentIndex !== index);
     setSequence(nextSequence);
     setSelected(nextSequence.at(-1)?.face ?? null);
-    if (playingRef.current && harmonyIncluded) {
+    if (editorIsSounding() && harmonyIncluded) {
       void applyPlayback(currentSnapshot({ sequence: nextSequence }));
     }
   };
@@ -665,7 +745,7 @@ export default function Page() {
       currentIndex === index ? { ...entry, duration } : entry,
     );
     setSequence(nextSequence);
-    if (playingRef.current && harmonyIncluded) {
+    if (editorIsSounding() && harmonyIncluded) {
       void applyPlayback(currentSnapshot({ sequence: nextSequence }));
     }
   };
@@ -675,7 +755,7 @@ export default function Page() {
       currentIndex === index ? { ...entry, muted: !entry.muted } : entry,
     );
     setSequence(nextSequence);
-    if (playingRef.current && harmonyIncluded) {
+    if (editorIsSounding() && harmonyIncluded) {
       void applyPlayback(currentSnapshot({ sequence: nextSequence }));
     }
   };
@@ -683,7 +763,7 @@ export default function Page() {
   const clearSequence = (): void => {
     setSequence([]);
     setSelected(null);
-    if (playingRef.current && harmonyIncluded) {
+    if (editorIsSounding() && harmonyIncluded) {
       void applyPlayback(currentSnapshot({ sequence: [] }));
     }
   };
@@ -702,7 +782,7 @@ export default function Page() {
 
     setRhythmLayers(nextLayers);
     void Haptics.selectionAsync();
-    if (playingRef.current && rhythmIncluded) {
+    if (editorIsSounding() && rhythmIncluded) {
       void applyPlayback(currentSnapshot({ layers: nextLayers }));
     }
   };
@@ -711,13 +791,13 @@ export default function Page() {
     if (channel === 'harmony') {
       const next = !harmonyIncluded;
       setHarmonyIncluded(next);
-      if (playingRef.current) {
+      if (editorIsSounding()) {
         void applyPlayback(currentSnapshot({ harmonyIncluded: next }));
       }
     } else {
       const next = !rhythmIncluded;
       setRhythmIncluded(next);
-      if (playingRef.current) {
+      if (editorIsSounding()) {
         void applyPlayback(currentSnapshot({ rhythmIncluded: next }));
       }
     }
@@ -750,17 +830,13 @@ export default function Page() {
     (record: LibraryRecord): void => {
       const payload = record.payload;
       if ('entries' in payload) {
-        const nextSequence: HarmonySequenceEntry[] = [];
-        for (const entry of payload.entries) {
-          const face = faceFor(entry.rootPc, entry.quality);
-          if (face === undefined) {
-            setLibraryNotice({
-              type: record.type,
-              message: `“${record.name}” contains a chord this build cannot show. Nothing was loaded.`,
-            });
-            return;
-          }
-          nextSequence.push({ duration: entry.duration, face, muted: entry.muted });
+        const nextSequence = sequenceFromPayload(payload);
+        if (nextSequence === null) {
+          setLibraryNotice({
+            type: record.type,
+            message: `“${record.name}” contains a chord this build cannot show. Nothing was loaded.`,
+          });
+          return;
         }
         // Scale identity is stored, not a carousel id (ADR 0036 §2), so it is
         // resolved here. Every mode has an option; only a root this build has
@@ -788,16 +864,7 @@ export default function Page() {
         return;
       }
 
-      // Built from the canonical layers rather than from what is on screen, so
-      // the identity of each orbit — its colour, label and audio orbit — comes
-      // from the app and its music comes entirely from the record. A role the
-      // record does not carry falls silent instead of keeping the old pattern.
-      const saved = new Map(payload.layers.map((layer) => [layer.role, layer]));
-      const nextLayers = INITIAL_RHYTHM_LAYERS.map((layer) => {
-        const match = saved.get(layer.role);
-        if (match === undefined) return { ...layer, steps: layer.steps.map(() => 0) };
-        return { ...layer, soundId: match.soundId, steps: [...match.steps] };
-      });
+      const nextLayers = layersFromPayload(payload);
       stopPlayback();
       setBpm(record.bpm);
       setRhythmLayers(nextLayers);
@@ -816,15 +883,78 @@ export default function Page() {
     [guardDiscard, loadRecord],
   );
 
-  // Quick-play lands in 01.10. A control that silently did nothing would read
-  // as a broken app, so until then it says plainly that it is not connected yet
-  // rather than pretending.
-  const handleLibraryQuickPlay = useCallback((record: LibraryRecord): void => {
-    setLibraryNotice({
-      type: record.type,
-      message: `Quick-play for “${record.name}” is not connected yet.`,
-    });
-  }, []);
+  /**
+   * Hears a saved resource without loading it (§10). The snapshot is built from
+   * the record alone — its own side, its own BPM — so nothing of the editor is
+   * mixed in and nothing of the editor is changed: not the harmony, the rhythm,
+   * the scale, the loaded ids, the baselines or the dirty state. It goes
+   * through `applyPlayback`, so it takes the same `playbackRequest` token as
+   * every other playback and cannot be overtaken by a Stop or a second row.
+   *
+   * The channel toggles are deliberately ignored. They are the editor's mix; a
+   * row that refused to sound because HARMONY is switched off in the tray would
+   * be answering a question the user did not ask of it.
+   */
+  const handleLibraryQuickPlay = useCallback(
+    (record: LibraryRecord): void => {
+      setLibraryNotice(null);
+      const sounding = audioSourceRef.current;
+      // The same row again stops it (§10). Without this the only way to silence
+      // a row is the global transport, which is across the screen.
+      if (sounding?.kind === 'record' && sounding.id === record.id) {
+        stopPlayback();
+        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Rigid);
+        return;
+      }
+
+      const payload = record.payload;
+      const source: AudioSource = { kind: 'record', id: record.id, name: record.name };
+      let snapshot: PlaybackSnapshot;
+      if ('entries' in payload) {
+        const sequenceToPlay = sequenceFromPayload(payload);
+        if (sequenceToPlay === null) {
+          setLibraryNotice({
+            type: record.type,
+            message: `“${record.name}” contains a chord this build cannot play. Nothing was played.`,
+          });
+          return;
+        }
+        snapshot = {
+          bpm: record.bpm,
+          harmonyIncluded: true,
+          layers: [],
+          rhythmIncluded: false,
+          sequence: sequenceToPlay,
+          source,
+        };
+      } else {
+        snapshot = {
+          bpm: record.bpm,
+          harmonyIncluded: false,
+          layers: layersFromPayload(payload),
+          rhythmIncluded: true,
+          sequence: [],
+          source,
+        };
+      }
+
+      // A resource can be saved with nothing that would sound — every chord
+      // muted, every step off. Said out loud, because the alternative is a row
+      // that looks like it is playing silence.
+      if (!hasPlayableAudio(snapshot)) {
+        setLibraryNotice({
+          type: record.type,
+          message: `“${record.name}” has nothing that would sound, so nothing was played.`,
+        });
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+        return;
+      }
+
+      void applyPlayback(snapshot);
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    },
+    [applyPlayback, stopPlayback],
+  );
 
   const handleLibraryMetadata = useCallback((record: LibraryRecord): void => {
     setLibraryNotice(null);
@@ -1078,7 +1208,7 @@ export default function Page() {
     if (nextLayers.every((layer, index) => layer === rhythmLayers[index])) return;
     setRhythmLayers(nextLayers);
     void Haptics.selectionAsync();
-    if (playingRef.current && rhythmIncluded) {
+    if (editorIsSounding() && rhythmIncluded) {
       void applyPlayback(currentSnapshot({ layers: nextLayers }));
     }
   };
@@ -1193,12 +1323,18 @@ export default function Page() {
   const soundingHarmony = harmonyIncluded && sequence.some((entry) => !entry.muted);
   const soundingRhythm = rhythmIncluded && rhythmLayers.some((layer) => layer.steps.some(Boolean));
   const playableAudio = soundingHarmony || soundingRhythm;
+  // A row sounding from the library is named in the transport, not described as
+  // the editor's content, which is not what anyone is hearing (§10).
+  const quickPlaying = audioSource?.kind === 'record' ? audioSource : null;
+  const quickPlayingId = quickPlaying !== null && masterActive ? quickPlaying.id : null;
   const transportLabel =
     transport === 'loading'
       ? 'STARTING AUDIO…'
       : transport === 'error'
         ? `AUDIO ERROR · ${audioError ?? 'TRY AGAIN'}`
-        : transport === 'playing'
+        : transport === 'playing' && quickPlaying !== null
+          ? `LIBRARY · “${quickPlaying.name}” PLAYING · EDITOR UNCHANGED`
+          : transport === 'playing'
           ? `${soundingHarmony ? 'HARMONY' : ''}${soundingHarmony && soundingRhythm ? ' + ' : ''}${soundingRhythm ? 'RHYTHM' : ''} PLAYING`
           : !playableAudio
             ? 'NO SOUNDS AVAILABLE · ADD NOTES OR ACTIVE RHYTHM'
@@ -1415,7 +1551,7 @@ export default function Page() {
                           onLoad={handleLibraryLoad}
                           onOpenMetadata={handleLibraryMetadata}
                           onQuickPlay={handleLibraryQuickPlay}
-                          playingId={null}
+                          playingId={quickPlayingId}
                           records={library.records}
                           skipped={library.skipped}
                           status={library.status}
@@ -1489,7 +1625,7 @@ export default function Page() {
                           onLoad={handleLibraryLoad}
                           onOpenMetadata={handleLibraryMetadata}
                           onQuickPlay={handleLibraryQuickPlay}
-                          playingId={null}
+                          playingId={quickPlayingId}
                           records={library.records}
                           skipped={library.skipped}
                           status={library.status}
