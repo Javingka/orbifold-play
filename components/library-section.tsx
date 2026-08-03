@@ -17,6 +17,8 @@ import type { LibraryFailure, LibraryStatus } from '@/components/use-library';
 
 interface LibrarySectionProps {
   failure: LibraryFailure | null;
+  /** Whether the editor has drifted from the resource `loadedId` names (§8). */
+  loadedDirty: boolean;
   loadedId: string | null;
   onLoad: (record: LibraryRecord) => void;
   onOpenMetadata: (record: LibraryRecord) => void;
@@ -38,6 +40,7 @@ function Notice({ children }: { children: React.ReactNode }) {
 
 export function LibrarySection({
   failure,
+  loadedDirty,
   loadedId,
   onLoad,
   onOpenMetadata,
@@ -87,6 +90,9 @@ export function LibrarySection({
 
       {visible.map((record) => (
         <LibraryRow
+          // Only the loaded row can be dirty: dirtiness is a statement about
+          // the distance between the editor and one particular resource.
+          isDirty={record.id === loadedId && loadedDirty}
           isLoaded={record.id === loadedId}
           isPlaying={record.id === playingId}
           key={record.id}

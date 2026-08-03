@@ -450,6 +450,157 @@ does the **screen-reader pass** V-B and V-C are waiting on.
 
 ---
 
+## V-04 — load and dirty-state protection (step 01.9, inventory §7, §8)
+
+Performed 2026-08-02 on the same harness (headless Chrome over CDP, 390×844,
+`deviceScaleFactor` 2), in two scripted runs — harmony (47 assertions) and
+rhythm (37 assertions) — **84 assertions, all passing**. Both runs seed their
+fixtures straight into the store key and then reload, so what is being asserted
+is the *load* path reading records it did not itself write.
+
+### What was built in 01.9
+
+Pressing a row loads it. LOAD stops playback, replaces the side's content,
+applies the saved BPM, restores the scale on harmony (`{ rootPc, mode }`
+resolved against `SCALE_OPTIONS`) and the steps and sounds on rhythm, sets the
+loaded id and the baseline, and leaves the side clean. There is no "apply
+tempo" toggle.
+
+Dirty state is **computed**, never flagged: each side's current snapshot is
+normalized and compared against the baseline captured at load or save. It shows
+in two places — an `UNSAVED` indicator beside SAVE for the side on screen, and
+`UNSAVED CHANGES ·` on the loaded resource's own row, both in words rather than
+by colour alone. Before any operation that would discard modified content —
+loading another resource on the same side, clearing the sequence, or applying a
+capture — a dialog asks, with **DISCARD AND CONTINUE** and **CANCEL**.
+
+### Verified in the browser, both ways
+
+**Load onto a clean side asks nothing (`v019-a`, `v019-b`).** Loading `Beta`
+restores its three chords, its BPM 96 and `C DORIAN`; loading `Groove` restores
+`E(7,16) E(5,12) E(3,8)`, BPM 84 and *"Pulse CAJÓN, Click WOOD, Air SHAKER"* —
+the sounds read back off the control that names them, not off the store. No
+dialog appears in either case, and the row reports `Loaded`.
+
+**LOAD replaces, never appends (`v019-a`).** Loading the same three-chord
+resource a second time leaves three chords, not six.
+
+**Dirty is computed, not flagged (`v019-a`, `v019-b`).** Adding a chord raises
+the indicator (*"This harmony has unsaved changes."*) and marks the row;
+deleting that same chord clears both, because the snapshot matches the baseline
+again. On rhythm, toggling `Pulse step 2` on and back off does the same
+(`E(7,16) → E(8,16) → E(7,16)`). Nothing tracks "was edited"; only the
+comparison decides.
+
+**V-04 both ways (`v019-a`, `v019-b`).** With the side dirty, loading another
+resource opens *"Discard unsaved changes? — "Beta" has changes you have not
+saved. Loading "Gamma" replaces them, and they cannot be recovered."* CANCEL
+loads nothing at all: the chords, the BPM, the loaded identity and the dirty
+state are exactly as before. DISCARD AND CONTINUE performs the load and the
+new side is clean (`Gamma`: 1 chord, BPM 140, `C LYDIAN`; `Delta`:
+`E(2,8) E(9,16) E(1,4)`, BPM 132, *"Pulse CONGA, Click KIT, Air SUB"*). With
+the side clean, the same press loads immediately with no dialog.
+
+**Clearing is protected (`v019-a`).** CLEAR on a clean loaded side empties it
+with no question (and the side then correctly reads as dirty, since it no
+longer matches what is stored). CLEAR on a dirty side asks first, naming the
+operation — *"Clearing the sequence replaces them…"* — and CANCEL keeps all
+four chords.
+
+**Playback stops before state is replaced (`v019-a`).** With the transport
+`PLAYING`, a confirmed load leaves it stopped.
+
+**The two sides are independent (`v019-b`).** A dirty harmony does not gate a
+rhythm load, and loading a rhythm leaves the harmony's content, loaded id and
+dirty state untouched — both rows carry their own state simultaneously
+(`Alpha … Unsaved changes` and `Groove … Unsaved changes`).
+
+**Switching sides discards nothing and asks nothing (`v019-a`).** Moving the
+pager to rhythm and back opens no dialog and keeps all four chords and the
+harmony's dirty state. The indicator beside SAVE reports the side *on screen*,
+because SAVE saves the side on screen — so on the rhythm page the harmony badge
+is absent by design, while the harmony's own row keeps showing `Unsaved
+changes`. (The first version of this check asserted the badge stayed visible
+across the switch. That expectation was wrong, not the app; it was rewritten to
+assert what the phase actually requires.)
+
+**Saving still clears the state (`v019-a`, `v019-b`).** OVERWRITE writes the
+editor's content and the current BPM, and the side goes clean immediately —
+the baseline moves to what was just written.
+
+### A product decision 01.9 made
+
+The phase defines the guard over "modified content", which strictly means a
+loaded resource whose snapshot has drifted from its baseline. This step also
+guards **content that was never saved at all**: a harmony with chords in it or
+a rhythm that differs from the app's opening pattern, with no loaded id, gets
+the same dialog under a different heading — *"Discard unsaved content? — The
+harmony in the editor has never been saved. Loading "X" replaces it, and it
+cannot be recovered."* Without it, the very first load of a session would
+silently destroy whatever the user had built before opening the library, which
+is the exact loss the dialog exists to prevent. Flagged for the Pilot to keep or
+drop; the strict reading is a one-line change in `riskFor`.
+
+The rhythm side's "never saved" test compares against the app's opening pattern
+rather than against emptiness, because unlike harmony — which starts with no
+chords — the rhythm page opens on a default pattern that is the app's, not the
+user's. The shared BPM is excluded from that one comparison, so loading a
+harmony (which moves the BPM) does not make an untouched rhythm page ask a
+question about content the user never wrote.
+
+### A documented consequence, asserted rather than hidden
+
+BPM is global and belongs to **both** snapshots (inventory §8), so loading a
+resource on one side can legitimately dirty the other. `v019-b` asserts it
+rather than working around it: after loading `Delta` (132) the loaded harmony
+`Alpha` correctly reports unsaved changes, because the harmony that is stored
+was saved at 96. This is the honest consequence of one tempo for the whole
+session, and it is what the indicator is for.
+
+### Two load-path edge cases, stated instead of patched
+
+Neither can be produced by records this build writes, and both would show up as
+a side that reads dirty the instant it is loaded:
+
+1. **A rhythm payload missing a role.** The rebuild maps the saved layers by
+   role onto the app's three orbits; a role with no saved layer gets an
+   all-zero pattern rather than the app default, so nothing invents steps the
+   record does not contain.
+2. **A harmony whose stored root has no `SCALE_OPTIONS` entry.** The scale is
+   resolved by exact `{ rootPc, mode }`; failing that, it falls back to the same
+   mode at an available root and the notice says so — *"Its key is not available
+   in this build, so the mode was restored at C DORIAN."* — rather than loading
+   silently at the wrong key.
+
+### The adaptation record for 01.9 (AGENTS.md §14.5)
+
+No new adapted ReactICX component. The dialog is the surface adapted in 01.7,
+reused unchanged; the indicator is a plain `View`/`Text` pair. No parity claim
+is made for the load or dirty-state behaviour — it follows inventory §7 and §8,
+which are this repository's own specification.
+
+### Not exercised in a browser here
+
+- **The capture-apply guard.** Both capture-apply handlers are wrapped in the
+  same guard, but reaching them requires a real microphone signal, which this
+  harness cannot produce. The wrapper is a two-line composition of the same
+  `guardDiscard` the other three paths exercise; it still deserves a device
+  pass.
+- **A sound change as the dirty trigger.** The runs dirty the rhythm by toggling
+  steps. `soundId` is part of the normalized snapshot (covered by the
+  `library-snapshot` unit tests) and its *restoration* is asserted live, but no
+  browser run changes a sound and watches the indicator.
+
+### Not yet done after 01.9
+
+V-05 and V-06 (quick-play) are step 01.10. V-09 in a browser and V-11..V-14 for
+these flows remain, as does the **screen-reader pass** V-B, V-C and now V-04 are
+waiting on: the indicator and the row marker are new text for a screen reader to
+announce, and the discard dialog is a new interruption to check focus handling
+on.
+
+---
+
 ## Other observations from the same session
 
 - **List states exercised live**, not only by reading the code: populated

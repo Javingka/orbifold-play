@@ -21,6 +21,7 @@ import type { LibraryRecord } from '@/packages/music-core/src/library-record';
 export const LIBRARY_ROW_HEIGHT = 60;
 
 interface LibraryRowProps {
+  isDirty: boolean;
   isLoaded: boolean;
   isPlaying: boolean;
   onLoad: (record: LibraryRecord) => void;
@@ -51,7 +52,12 @@ function formatModified(updatedAt: number): string {
  * `aria-label` and no `aria-describedby` — so a hint would be a promise no
  * screen reader could keep.
  */
-function describeRow(record: LibraryRecord, isLoaded: boolean, isPlaying: boolean): string {
+function describeRow(
+  record: LibraryRecord,
+  isLoaded: boolean,
+  isPlaying: boolean,
+  isDirty: boolean,
+): string {
   const kind = record.type === 'harmony' ? 'Harmony' : 'Rhythm';
   const parts = [
     record.name,
@@ -60,12 +66,14 @@ function describeRow(record: LibraryRecord, isLoaded: boolean, isPlaying: boolea
     `Modified ${formatModified(record.updatedAt)}`,
   ];
   if (isLoaded) parts.push('Loaded');
+  if (isDirty) parts.push('Unsaved changes');
   if (isPlaying) parts.push('Playing');
   parts.push(`Loads this ${kind.toLowerCase()} into the editor`);
   return `${parts.join('. ')}.`;
 }
 
 export function LibraryRow({
+  isDirty,
   isLoaded,
   isPlaying,
   onLoad,
@@ -79,7 +87,7 @@ export function LibraryRow({
     <View style={[styles.row, isLoaded && styles.rowLoaded]}>
       {/* Sibling press layer, not an ancestor — see the V-B note above. */}
       <Pressable
-        accessibilityLabel={describeRow(record, isLoaded, isPlaying)}
+        accessibilityLabel={describeRow(record, isLoaded, isPlaying, isDirty)}
         accessibilityRole="button"
         onPress={() => onLoad(record)}
         style={({ pressed }) => [styles.pressLayer, pressed && styles.pressLayerActive]}
@@ -97,6 +105,10 @@ export function LibraryRow({
             {record.name}
           </Text>
           <Text numberOfLines={1} style={styles.meta}>
+            {/* Stated in words, not by colour alone, and first — it is the one
+                thing on this line that is about the editor rather than the
+                stored record (§01.9). */}
+            {isDirty ? <Text style={styles.metaDirty}>UNSAVED CHANGES · </Text> : null}
             {record.category.name.toUpperCase()} · {record.bpm} BPM ·{' '}
             {formatModified(record.updatedAt)}
           </Text>
@@ -159,6 +171,7 @@ const styles = StyleSheet.create({
   name: { color: '#c9cfdd', fontSize: 14 },
   nameLoaded: { color: '#f7f8ff', fontWeight: '600' },
   meta: { color: '#697184', fontSize: 10, letterSpacing: 0.6, marginTop: 3 },
+  metaDirty: { color: '#f3b15a', fontWeight: '800' },
   glyph: { color: '#3c4358', fontSize: 12, paddingRight: 6, width: 18 },
   glyphLoaded: { color: '#AAB5CE' },
   control: { alignItems: 'center', height: 44, justifyContent: 'center', width: 44 },

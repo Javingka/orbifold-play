@@ -39,7 +39,11 @@ import {
   stopStrudel,
 } from '@/packages/audio/src/strudel-engine';
 import { bjorklund } from '@/packages/music-core/src/euclidean';
-import type { FiniteTonnetzFace } from '@/packages/music-core/src/finite-tonnetz';
+import {
+  createFiniteTonnetz,
+  type FiniteTonnetzFace,
+  type TonnetzQuality,
+} from '@/packages/music-core/src/finite-tonnetz';
 import type { HarmonyDuration } from '@/packages/music-core/src/harmony-duration';
 import {
   createHarmonySequenceEntry,
@@ -48,6 +52,7 @@ import {
 import type { HarmonyCaptureAnalysis } from '@/packages/music-core/src/harmony-capture';
 import type { LibraryRecord, LibraryResourceType } from '@/packages/music-core/src/library-record';
 import {
+  librarySnapshotsEqual,
   normalizeHarmonySnapshot,
   normalizeRhythmSnapshot,
 } from '@/packages/music-core/src/library-snapshot';
@@ -199,6 +204,28 @@ function SaveControl({
 }
 
 /**
+ * The unsaved-changes indicator (§01.9). It sits next to SAVE, where the
+ * remedy is, and it is always on screen — the collapsed library bar is only
+ * visible after scrolling, which is exactly where an indicator is of no use.
+ *
+ * It is its own accessible element rather than a suffix on the SAVE label: the
+ * button's job is to say what it does, and a screen reader that reaches it
+ * meets this sentence first.
+ */
+function UnsavedIndicator({ type }: { type: LibraryResourceType }) {
+  return (
+    <View
+      accessibilityLabel={`This ${type} has unsaved changes.`}
+      accessibilityRole="text"
+      style={styles.unsaved}
+    >
+      <View style={styles.unsavedDot} />
+      <Text style={styles.unsavedLabel}>UNSAVED</Text>
+    </View>
+  );
+}
+
+/**
  * What the flow is trying to achieve, which decides the sheet's title, what the
  * confirmation asks, and which write runs when it is confirmed. Kept separate
  * from `stage` because the same form serves three different outcomes.
@@ -281,6 +308,62 @@ const INITIAL_RHYTHM_LAYERS: readonly AppRhythmLayer[] = [
     audioOrbit: 4,
   },
 ];
+
+/**
+ * The rhythm the app starts on, in the shape dirty-state comparisons use. It is
+ * the answer to "has this side been touched at all?" for a rhythm that was
+ * never saved: unlike harmony, which starts empty, the rhythm page opens on a
+ * default pattern that is the app's, not the user's.
+ */
+const INITIAL_RHYTHM_PAYLOAD = normalizeRhythmSnapshot({
+  bpm: INITIAL_BPM,
+  layers: INITIAL_RHYTHM_LAYERS.map((layer) => ({
+    role: layer.role,
+    steps: layer.steps,
+    soundId: layer.soundId,
+  })),
+}).payload;
+
+const TONNETZ_FACES = createFiniteTonnetz();
+
+/**
+ * The face for a saved chord identity. The cut contains all 24 major/minor
+ * identities exactly once (`createFiniteTonnetz`), and the codec only accepts
+ * `rootPc` 0..11 with `maj`/`min`, so every stored chord resolves — the
+ * `undefined` branch exists for the caller to refuse loudly if that ever stops
+ * being true, not because it is expected.
+ */
+function faceFor(rootPc: number, quality: TonnetzQuality): FiniteTonnetzFace | undefined {
+  return TONNETZ_FACES.find((face) => face.rootPc === rootPc && face.quality === quality);
+}
+
+/**
+ * What a side would lose if its content were replaced.
+ *
+ * `dirty` is the phase's unsaved-changes state: the editor has drifted from the
+ * resource it was loaded from. `unsaved-new` is content that was never saved at
+ * all, so it has no baseline to have drifted from — invisible to the dirty
+ * computation, but destroyed by a load just as completely.
+ */
+type SideRisk = 'clean' | 'dirty' | 'unsaved-new';
+
+/** One postponed replacement, with the sentence that explains what it costs. */
+interface PendingDiscard {
+  message: string;
+  run: () => void;
+  title: string;
+}
+
+/**
+ * The discard question as one value: the dialog animates out over ~190 ms and
+ * would lose its text on the first frame of the exit if closing cleared it.
+ */
+interface DiscardFlow {
+  open: boolean;
+  pending: PendingDiscard | null;
+}
+
+const CLOSED_DISCARD_FLOW: DiscardFlow = { open: false, pending: null };
 
 interface PlaybackSnapshot {
   sequence: readonly HarmonySequenceEntry[];
@@ -427,6 +510,116 @@ export default function Page() {
     [harmonyIncluded, rhythmIncluded, rhythmLayers, sequence],
   );
 
+  // The musical identity of each side in the shape the library compares and
+  // stores. Both the save flow and the dirty computation read these, so the two
+  // can never disagree about what "the harmony in the editor" means.
+  const harmonySnapshot = useMemo(
+    () =>
+      normalizeHarmonySnapshot({
+        bpm,
+        rootPc: selectedScale.rootPc,
+        mode: selectedScale.mode,
+        entries: sequence.map((entry) => ({
+          rootPc: entry.face.rootPc,
+          quality: entry.face.quality,
+          duration: entry.duration,
+          muted: entry.muted,
+        })),
+      }),
+    [bpm, selectedScale, sequence],
+  );
+  const rhythmSnapshot = useMemo(
+    () =>
+      normalizeRhythmSnapshot({
+        bpm,
+        layers: rhythmLayers.map((layer) => ({
+          role: layer.role,
+          steps: layer.steps,
+          soundId: layer.soundId,
+        })),
+      }),
+    [bpm, rhythmLayers],
+  );
+  // Computed, never flagged from an edit event: a user who edits and undoes
+  // back to the saved state is not dirty (inventory §8). BPM is global and part
+  // of both snapshots, so changing it can mark both loaded sides dirty at once.
+  // That is intended and deliberately not special-cased.
+  const harmonyDirty = library.isDirty('harmony', harmonySnapshot);
+  const rhythmDirty = library.isDirty('rhythm', rhythmSnapshot);
+
+  const riskFor = useCallback(
+    (type: LibraryResourceType): SideRisk => {
+      if (type === 'harmony') {
+        if (library.harmony.loadedId !== null) return harmonyDirty ? 'dirty' : 'clean';
+        return sequence.length > 0 ? 'unsaved-new' : 'clean';
+      }
+      if (library.rhythm.loadedId !== null) return rhythmDirty ? 'dirty' : 'clean';
+      // Compared at the current BPM on purpose: tempo alone is not rhythm work,
+      // and the starting pattern is the app's suggestion, not the user's.
+      return librarySnapshotsEqual(rhythmSnapshot, {
+        bpm: rhythmSnapshot.bpm,
+        payload: INITIAL_RHYTHM_PAYLOAD,
+      })
+        ? 'clean'
+        : 'unsaved-new';
+    },
+    [
+      harmonyDirty,
+      library.harmony.loadedId,
+      library.rhythm.loadedId,
+      rhythmDirty,
+      rhythmSnapshot,
+      sequence.length,
+    ],
+  );
+
+  const [discardFlow, setDiscardFlow] = useState<DiscardFlow>(CLOSED_DISCARD_FLOW);
+
+  /**
+   * Runs `action`, or asks first when the side would lose work that is not in
+   * the library. Every whole-payload replacement goes through here so the
+   * protection cannot be forgotten by one call site (§01.9): loading another
+   * resource, clearing, and applying a capture.
+   *
+   * `subject` names the operation as the subject of a sentence — "Loading “X”",
+   * "Clearing the sequence" — so the warning says what is about to happen
+   * rather than asking an abstract question.
+   */
+  const guardDiscard = useCallback(
+    (type: LibraryResourceType, subject: string, action: () => void): void => {
+      const risk = riskFor(type);
+      if (risk === 'clean') {
+        action();
+        return;
+      }
+      const loadedId = type === 'harmony' ? library.harmony.loadedId : library.rhythm.loadedId;
+      const loaded = library.records.find((record) => record.id === loadedId) ?? null;
+      setDiscardFlow({
+        open: true,
+        pending: {
+          message:
+            risk === 'dirty' && loaded !== null
+              ? `“${loaded.name}” has changes you have not saved. ${subject} replaces them, and they cannot be recovered.`
+              : `The ${type} in the editor has never been saved. ${subject} replaces it, and it cannot be recovered.`,
+          run: action,
+          title: risk === 'dirty' ? 'Discard unsaved changes?' : 'Discard unsaved content?',
+        },
+      });
+    },
+    [library.harmony.loadedId, library.records, library.rhythm.loadedId, riskFor],
+  );
+
+  const handleDiscardConfirm = useCallback((): void => {
+    const pending = discardFlow.pending;
+    setDiscardFlow((flow) => ({ ...flow, open: false }));
+    pending?.run();
+  }, [discardFlow.pending]);
+
+  /** CANCEL changes nothing: not the editor, not the library, not playback. */
+  const handleDiscardCancel = useCallback((): void => {
+    setDiscardFlow((flow) => ({ ...flow, open: false }));
+  }, []);
+
   const handleTransportToggle = (): void => {
     if (playingRef.current || transport === 'loading') {
       stopPlayback();
@@ -487,12 +680,16 @@ export default function Page() {
     }
   };
 
-  const handleClearSequence = (): void => {
+  const clearSequence = (): void => {
     setSequence([]);
     setSelected(null);
     if (playingRef.current && harmonyIncluded) {
       void applyPlayback(currentSnapshot({ sequence: [] }));
     }
+  };
+
+  const handleClearSequence = (): void => {
+    guardDiscard('harmony', 'Clearing the sequence', clearSequence);
   };
 
   const handleToggleStep = (layerIndex: number, stepIndex: number): void => {
@@ -538,16 +735,90 @@ export default function Page() {
     void Haptics.selectionAsync();
   }, []);
 
-  // Load lands in 01.9 and quick-play in 01.10. A control that silently did
-  // nothing would read as a broken app, so until then each says plainly that it
-  // is not connected yet rather than pretending.
-  const handleLibraryLoad = useCallback((record: LibraryRecord): void => {
-    setLibraryNotice({
-      type: record.type,
-      message: `Loading “${record.name}” is not connected yet.`,
-    });
-  }, []);
+  /**
+   * Replaces one side with a saved resource. Replaces — never appends: the
+   * sequence and the layers are rebuilt from the payload alone, so a load can
+   * neither concatenate onto what is there nor inherit a sound from it.
+   *
+   * Playback stops before the state changes, because the engine is driven from
+   * a pattern built out of that state and would otherwise keep sounding the
+   * previous resource for the rest of its cycle. The saved BPM is restored
+   * unconditionally: BPM is part of the resource, and this phase has no "apply
+   * tempo" choice (§01.9, inventory §16).
+   */
+  const loadRecord = useCallback(
+    (record: LibraryRecord): void => {
+      const payload = record.payload;
+      if ('entries' in payload) {
+        const nextSequence: HarmonySequenceEntry[] = [];
+        for (const entry of payload.entries) {
+          const face = faceFor(entry.rootPc, entry.quality);
+          if (face === undefined) {
+            setLibraryNotice({
+              type: record.type,
+              message: `“${record.name}” contains a chord this build cannot show. Nothing was loaded.`,
+            });
+            return;
+          }
+          nextSequence.push({ duration: entry.duration, face, muted: entry.muted });
+        }
+        // Scale identity is stored, not a carousel id (ADR 0036 §2), so it is
+        // resolved here. Every mode has an option; only a root this build has
+        // no option for can fail to match exactly, and that is said out loud
+        // rather than restored as a different key in silence.
+        const exact = SCALE_OPTIONS.find(
+          (option) => option.rootPc === payload.rootPc && option.mode === payload.mode,
+        );
+        const fallback = SCALE_OPTIONS.find((option) => option.mode === payload.mode);
+        const scale = exact ?? fallback;
+        stopPlayback();
+        setBpm(record.bpm);
+        setSequence(nextSequence);
+        setSelected(nextSequence.at(-1)?.face ?? null);
+        if (scale !== undefined) setSelectedScale(scale);
+        library.markLoaded(record);
+        setLibraryNotice({
+          type: 'harmony',
+          message:
+            exact === undefined && scale !== undefined
+              ? `Loaded “${record.name}”. Its key is not available in this build, so the mode was restored at ${scale.title}.`
+              : `Loaded “${record.name}”.`,
+        });
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        return;
+      }
 
+      // Built from the canonical layers rather than from what is on screen, so
+      // the identity of each orbit — its colour, label and audio orbit — comes
+      // from the app and its music comes entirely from the record. A role the
+      // record does not carry falls silent instead of keeping the old pattern.
+      const saved = new Map(payload.layers.map((layer) => [layer.role, layer]));
+      const nextLayers = INITIAL_RHYTHM_LAYERS.map((layer) => {
+        const match = saved.get(layer.role);
+        if (match === undefined) return { ...layer, steps: layer.steps.map(() => 0) };
+        return { ...layer, soundId: match.soundId, steps: [...match.steps] };
+      });
+      stopPlayback();
+      setBpm(record.bpm);
+      setRhythmLayers(nextLayers);
+      library.markLoaded(record);
+      setLibraryNotice({ type: 'rhythm', message: `Loaded “${record.name}”.` });
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    },
+    [library, stopPlayback],
+  );
+
+  const handleLibraryLoad = useCallback(
+    (record: LibraryRecord): void => {
+      setLibraryNotice(null);
+      guardDiscard(record.type, `Loading “${record.name}”`, () => loadRecord(record));
+    },
+    [guardDiscard, loadRecord],
+  );
+
+  // Quick-play lands in 01.10. A control that silently did nothing would read
+  // as a broken app, so until then it says plainly that it is not connected yet
+  // rather than pretending.
   const handleLibraryQuickPlay = useCallback((record: LibraryRecord): void => {
     setLibraryNotice({
       type: record.type,
@@ -603,34 +874,9 @@ export default function Page() {
   const buildSaveInput = useCallback(
     (type: LibraryResourceType, metadata: LibrarySaveMetadata): LibrarySaveInput =>
       type === 'harmony'
-        ? {
-            ...metadata,
-            type: 'harmony',
-            snapshot: normalizeHarmonySnapshot({
-              bpm,
-              rootPc: selectedScale.rootPc,
-              mode: selectedScale.mode,
-              entries: sequence.map((entry) => ({
-                rootPc: entry.face.rootPc,
-                quality: entry.face.quality,
-                duration: entry.duration,
-                muted: entry.muted,
-              })),
-            }),
-          }
-        : {
-            ...metadata,
-            type: 'rhythm',
-            snapshot: normalizeRhythmSnapshot({
-              bpm,
-              layers: rhythmLayers.map((layer) => ({
-                role: layer.role,
-                steps: layer.steps,
-                soundId: layer.soundId,
-              })),
-            }),
-          },
-    [bpm, rhythmLayers, selectedScale, sequence],
+        ? { ...metadata, type: 'harmony', snapshot: harmonySnapshot }
+        : { ...metadata, type: 'rhythm', snapshot: rhythmSnapshot },
+    [harmonySnapshot, rhythmSnapshot],
   );
 
   /**
@@ -883,11 +1129,16 @@ export default function Page() {
   const handleRhythmCaptureApply = useCallback(
     (analysis: RhythmCaptureAnalysis, applyTempo: boolean): void => {
       const nextLayers = capturedLayers(analysis);
-      setRhythmLayers(nextLayers);
-      if (applyTempo) setBpm(Math.round(analysis.bpm));
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      // A capture substitutes the whole payload, so it is protected exactly
+      // like a load is (§01.9). The dialog has already closed itself by now:
+      // the question is asked over the editor, where the loss would happen.
+      guardDiscard('rhythm', 'Applying the captured rhythm', () => {
+        setRhythmLayers(nextLayers);
+        if (applyTempo) setBpm(Math.round(analysis.bpm));
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      });
     },
-    [capturedLayers],
+    [capturedLayers, guardDiscard],
   );
 
   const handleHarmonyCapturePreview = useCallback((analysis: HarmonyCaptureAnalysis): void => {
@@ -921,12 +1172,14 @@ export default function Page() {
         face: entry.face,
         muted: false,
       }));
-      setSequence(nextSequence);
-      setSelected(nextSequence.at(-1)?.face ?? null);
-      if (applyTempo) setBpm(Math.round(analysis.bpm));
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      guardDiscard('harmony', 'Applying the captured harmony', () => {
+        setSequence(nextSequence);
+        setSelected(nextSequence.at(-1)?.face ?? null);
+        if (applyTempo) setBpm(Math.round(analysis.bpm));
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      });
     },
-    [],
+    [guardDiscard],
   );
 
   const selectedLabel = selected ? chordLabel(selected) : 'Build a sequence';
@@ -1157,6 +1410,7 @@ export default function Page() {
                         ) : null}
                         <LibrarySection
                           failure={library.failure}
+                          loadedDirty={harmonyDirty}
                           loadedId={library.harmony.loadedId}
                           onLoad={handleLibraryLoad}
                           onOpenMetadata={handleLibraryMetadata}
@@ -1230,6 +1484,7 @@ export default function Page() {
                         ) : null}
                         <LibrarySection
                           failure={library.failure}
+                          loadedDirty={rhythmDirty}
                           loadedId={library.rhythm.loadedId}
                           onLoad={handleLibraryLoad}
                           onOpenMetadata={handleLibraryMetadata}
@@ -1286,11 +1541,12 @@ export default function Page() {
             </View>
           </StackedChips.Content>
         </StackedChips>
-        <SaveControl
-          onSave={handleSavePress}
-          type={view}
-          unavailable={saveUnavailable}
-        />
+        <View style={styles.saveCluster}>
+          {(view === 'harmony' ? harmonyDirty : rhythmDirty) ? (
+            <UnsavedIndicator type={view} />
+          ) : null}
+          <SaveControl onSave={handleSavePress} type={view} unavailable={saveUnavailable} />
+        </View>
       </View>
       <RhythmCaptureDialog
         onApply={handleRhythmCaptureApply}
@@ -1406,6 +1662,29 @@ export default function Page() {
         onDismiss={handleMetadataErrorDismiss}
         title="Nothing was changed"
         visible={metadataFlow.stage === 'error'}
+      />
+      {/* The one question in front of every whole-payload replacement (§01.9).
+          DISCARD AND CONTINUE is destructive because that is what it is: the
+          work it replaces is not in the library and cannot be recovered. */}
+      <LibraryConfirmDialog
+        actions={[
+          {
+            id: 'discard',
+            label: 'DISCARD AND CONTINUE',
+            onPress: handleDiscardConfirm,
+            tone: 'destructive',
+          },
+          {
+            id: 'cancel',
+            label: 'CANCEL',
+            onPress: handleDiscardCancel,
+            tone: 'default',
+          },
+        ]}
+        message={discardFlow.pending?.message ?? ''}
+        onDismiss={handleDiscardCancel}
+        title={discardFlow.pending?.title ?? ''}
+        visible={discardFlow.open}
       />
     </SafeAreaView>
   );
@@ -1581,6 +1860,13 @@ const styles = StyleSheet.create({
     fontWeight: '900',
     letterSpacing: 1.2,
   },
+  saveCluster: { alignItems: 'center', flexDirection: 'row', flexShrink: 1 },
+  // Amber rather than the transport's teal or the error pink: this is neither
+  // an error nor a state of the audio, it is work that is not yet in the
+  // library. Never colour alone — the word carries the meaning.
+  unsaved: { alignItems: 'center', flexDirection: 'row', flexShrink: 1, gap: 5 },
+  unsavedDot: { backgroundColor: '#f3b15a', borderRadius: 3, height: 6, width: 6 },
+  unsavedLabel: { color: '#f3b15a', fontSize: 9, fontWeight: '800', letterSpacing: 1.2 },
   // Opaque on purpose: the header trails the scroll, so the content that rides
   // over it must cover it. Transparent content lets the instrument show through
   // the rows mid-scroll.
