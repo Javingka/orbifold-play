@@ -714,7 +714,8 @@ backdrop dismissal, reduced motion, and screen-reader output.
 - only the instrument page scrolls;
 - the instrument **is** the parallax header;
 - the list appears **below it**;
-- the **sticky summary carries state and SAVE**.
+- the **sticky summary carries state**; SAVE sits on the pinned transport row —
+  see the recorded exception below.
 
 This is what preserves the `AGENTS.md` invariant *"Playing state and Stop are
 always obvious."*
@@ -725,7 +726,7 @@ always obvious."*
 │ Harmonic object              │   │ Harmonic object              │
 │ ♪ ⏺  ● READY · 4 CHORDS      │   │ ♪ ⏺  ● READY · 4 CHORDS      │  pinned
 ├──────────────────────────────┤   ├──────────────────────────────┤
-│                              │   │ ● 4 CHORDS · 120 BPM  [SAVE] │  sticky
+│                              │   │ ● 4 CHORDS · 120 BPM         │  sticky
 │      ◇ Tonnetz artifact ◇    │   ├──────────────────────────────┤
 │                              │   │ ● Verse loop         ⤒ ▶ ⋯   │
 │           C  m               │   │ ● Chorus lift        ⤒ ▶ ⋯   │
@@ -735,7 +736,7 @@ always obvious."*
 │  ──────── SAVED ────────     │   │ ● Slow four          ⤒ ▶ ⋯   │
 │ ● Verse loop         ⤒ ▶ ⋯   │   │                              │
 ├──────────────────────────────┤   ├──────────────────────────────┤
-│ ( ▶ PLAY  ＋ )               │   │ ( ▶ PLAY  ＋ )               │  pinned
+│ ( ▶ PLAY  ＋ )  UNSAVED SAVE │   │ ( ▶ PLAY  ＋ )  UNSAVED SAVE │  pinned
 └──────────────────────────────┘   └──────────────────────────────┘
         at rest                          scrolled down
 ```
@@ -744,6 +745,33 @@ always obvious."*
 reference, but it forces PLAY/STOP into the collapsed bar — a large change to a
 control tuned across several prior phases) and a pull-up panel library (smallest
 change, but abandons the parallax-header pattern the Pilot asked for).
+
+#### Recorded exception: SAVE is on the transport row, not in the sticky bar
+
+The diagram above originally placed SAVE inside the sticky summary
+(`● 4 CHORDS · 120 BPM  [SAVE]`). What shipped puts SAVE — with the UNSAVED
+indicator beside it — on the pinned transport row, and leaves the sticky bar
+carrying identity only (`SAVED HARMONIES · 5`). **This is a justified departure,
+approved by the Pilot on 2026-08-04 and recorded here so it is not read as an
+inaccuracy in the implementation.**
+
+The reason is reachability, and it is measured, not asserted. The sticky bar
+lives inside the scrolling pane and fades in over the last 24 px of travel
+(`parallax-header-scroll.tsx:106`). With an empty library — the first-run case,
+and exactly the case where the user has something to save and nothing saved yet —
+maximum scroll equals the collapse threshold to the pixel (366 px at 320×568,
+502 px at 390×844), so the bar only reaches full opacity at the final pixel the
+pane can travel. A SAVE button placed there would be, for a new user, a control
+that must be scrolled to before it can be pressed and that is invisible until the
+scroll ends. The pinned transport row is always on screen at both breakpoints, so
+SAVE placed there is always pressable, and it sits next to the transport whose
+state it saves. See `src/app/index.tsx:165` for the same reasoning at the call
+site, and §2 and finding F-2 of
+[`phase-02-inventory.md`](phase-02-inventory.md) for the measurements.
+
+The rest of Option 1 is unchanged: the sticky bar still exists, still belongs to
+the scrolling pane, and still reports the side on screen. Phase 02's *"definitive
+sticky summary"* (§13.3) inherits this shape, not the original one.
 
 ### 13.2 Phase 01 — must deliver a complete working flow
 

@@ -117,13 +117,20 @@ Implementation requirements:
     zero-dependency script under `scripts/`.
   - **OD-2** — the definitive sticky summary's exact contents: state, SAVE, the
     unsaved indicator, and whether the transport readout is duplicated there.
+    **Resolved 2026-08-04**: the bar carries identity, SAVE stays on the
+    transport row, and `phase-01-inventory.md` §13.1 is amended to record the
+    departure as a justified exception rather than leaving it implicit.
   - **OD-3** — unreadable entries at save time: warn the user at the moment of
     loss, or carry them through the write untouched. Names the ADR 0037
-    decision.
+    decision. **Resolved 2026-08-04**: warn at the moment of loss.
   - **OD-4** — marquee parity: which published behaviours get parity tests, and
     which documented adaptations (two copies, active row only, reduced motion)
     are deviations rather than gaps.
   - **OD-5** — reduced-motion standard for the collapse and the transitions.
+  - **OD-6** — added at step 02.1 by measurement, not anticipated here: the two
+    sides collapse at thresholds 62–108 px apart because their headers differ in
+    height, so the sticky bar arrives at a different point on each side. Open;
+    it gates 02.3.
 - List what this phase must **not** regress, citing the Phase 01 verification
   sections by name.
 
@@ -356,9 +363,14 @@ CHECKPOINT → Commit message:
   row, and stops moving when the system asks for reduced motion.
   - Validation method: `component` + `manual`
 - **A-02-05** — On a phone, vertical scrolling never changes the page,
-  horizontal swiping stops on every page, and rotating an orbit does not scroll
-  the list.
+  horizontal swiping stops on every page, and a pinch on the Tonnetz neither
+  scrolls the list nor turns the page.
   - Validation method: `manual`
+  - Corrected at step 02.1 and approved by the Pilot on 2026-08-04. The original
+    wording named an orbit-rotation gesture that does not exist in the codebase;
+    it was carried over from a forward-looking note in the Phase 01 handoff.
+    Orbit rotation returns as an acceptance concern in whichever phase
+    introduces the gesture.
 - **A-02-06** — Quick-play, save, load, and delete behave exactly as Phase 01
   recorded them after all visual changes in this phase.
   - Validation method: `integration`
