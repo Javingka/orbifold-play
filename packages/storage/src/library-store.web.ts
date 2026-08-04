@@ -7,6 +7,15 @@
 // them work they believed was saved. Every failure is therefore returned as a
 // typed result for the UI to surface (ADR 0036 §7), never swallowed.
 import {
+  acknowledgeUnreadableEntries,
+  describeUnreadableLoss,
+  forgetUnreadableEntries,
+  NO_UNREADABLE_ENTRIES,
+  observeDecodedDocument,
+  unreadableEntriesBlockWrite,
+  type UnreadableEntryState,
+} from '@/packages/music-core/src/library-loss';
+import {
   decodeLibraryDocument,
   encodeLibraryDocument,
   type LibraryRecord,
@@ -72,6 +81,12 @@ export function createLibraryStore(): LibraryStore {
    * partial library over real stored data.
    */
   let readSucceeded = false;
+  /**
+   * Entries the last read could not decode, and whether the user has agreed to
+   * lose them. `write()` re-encodes only the records the app holds, so the
+   * first write after a partial read is what destroys them (ADR 0037).
+   */
+  let unreadable: UnreadableEntryState = NO_UNREADABLE_ENTRIES;
 
   function persist(storage: Storage, records: readonly LibraryRecord[]): LibraryStoreResult<void> {
     let serialized: string;
@@ -94,6 +109,10 @@ export function createLibraryStore(): LibraryStore {
       return { ok: false, reason: 'unknown', message: describeError(error) };
     }
 
+    // The document on disk is now exactly what was just encoded, so whatever it
+    // used to hold and this build could not read is gone. Both callers agree on
+    // that: a write the user consented to, and a reset that destroys everything.
+    unreadable = forgetUnreadableEntries();
     return { ok: true, value: undefined };
   }
 
@@ -117,6 +136,7 @@ export function createLibraryStore(): LibraryStore {
         // No document yet is an empty library, not a failure.
         readFailed = false;
         readSucceeded = true;
+        unreadable = NO_UNREADABLE_ENTRIES;
         return { ok: true, value: { records: [], skipped: 0 } };
       }
 
@@ -141,6 +161,9 @@ export function createLibraryStore(): LibraryStore {
 
       readFailed = false;
       readSucceeded = true;
+      // A fresh read revokes any earlier consent: it was given for a loss the
+      // user was actually shown, and this may be a different document.
+      unreadable = observeDecodedDocument(decoded.skipped);
       return { ok: true, value: { records: decoded.records, skipped: decoded.skipped } };
     },
 
@@ -158,6 +181,18 @@ export function createLibraryStore(): LibraryStore {
           ok: false,
           reason: 'unreadable',
           message: 'The library has not finished loading, so saving is not available yet.',
+        };
+      }
+
+      // Checked before touching storage: the answer does not depend on whether
+      // this particular write would have succeeded, and asking the user to
+      // confirm a loss only to then fail on quota would be the wrong order.
+      if (unreadableEntriesBlockWrite(unreadable)) {
+        return {
+          ok: false,
+          reason: 'would-discard',
+          message: describeUnreadableLoss(unreadable.count),
+          discarded: unreadable.count,
         };
       }
 
@@ -187,6 +222,14 @@ export function createLibraryStore(): LibraryStore {
 
     isReadFailed(): boolean {
       return readFailed;
+    },
+
+    unreadableEntryCount(): number {
+      return unreadable.count;
+    },
+
+    acknowledgeUnreadableLoss(): void {
+      unreadable = acknowledgeUnreadableEntries(unreadable);
     },
   };
 }

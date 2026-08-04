@@ -25,6 +25,7 @@ import {
   type LibrarySaveInput,
   type LibrarySaveMetadata,
   type LibraryStatus,
+  type LibraryWriteFailure,
 } from '@/components/use-library';
 import { SwipeHintText } from '@/components/swipe-hint-text';
 import { ViewModeIndicator } from '@/components/view-mode-indicator';
@@ -50,6 +51,7 @@ import {
   type HarmonySequenceEntry,
 } from '@/packages/music-core/src/harmony-sequence';
 import type { HarmonyCaptureAnalysis } from '@/packages/music-core/src/harmony-capture';
+import { describeUnreadableLoss } from '@/packages/music-core/src/library-loss';
 import type {
   HarmonyPayloadV1,
   LibraryRecord,
@@ -246,20 +248,28 @@ type MetadataIntent = 'new' | 'save-as-new' | 'overwrite' | 'edit-metadata';
  * `error` is a stage of its own rather than a banner because a storage failure
  * must not be dismissable by a stray tap, and because returning from it has to
  * land back on the form the user had filled in, untouched (§7.2).
+ *
+ * `discard-loss` is a stage for the same two reasons (ADR 0037): it is the one
+ * time the user is told that entries the app could never show them are about to
+ * stop existing, and cancelling it must land back on the form with their typing
+ * intact, because nothing was written and nothing was lost.
  */
 interface MetadataFlow {
   draft: LibraryMetadataDraft | null;
   error: string | null;
   intent: MetadataIntent;
+  /** Unreadable entries the pending write would destroy; survives the exit. */
+  loss: number | null;
   record: LibraryRecord | null;
   side: LibraryResourceType;
-  stage: 'closed' | 'choose' | 'form' | 'confirm' | 'delete' | 'error';
+  stage: 'closed' | 'choose' | 'form' | 'confirm' | 'delete' | 'error' | 'discard-loss';
 }
 
 const CLOSED_METADATA_FLOW: MetadataFlow = {
   draft: null,
   error: null,
   intent: 'new',
+  loss: null,
   record: null,
   side: 'harmony',
   stage: 'closed',
@@ -413,6 +423,26 @@ interface DiscardFlow {
 
 const CLOSED_DISCARD_FLOW: DiscardFlow = { open: false, pending: null };
 
+/**
+ * A library write held back until the user answers for it — today only the
+ * `would-discard` refusal (ADR 0037). It keeps the operation and its success
+ * sentence together so the retry is the same write, not a rebuilt one.
+ */
+interface PendingLibraryWrite {
+  operation: () => Promise<LibraryWriteOutcome>;
+  side: LibraryResourceType;
+  success: string;
+}
+
+/**
+ * What every library write reports back; the shape both controller results
+ * already have. `reason` is typed rather than a bare string so a misspelled
+ * `would-discard` fails to compile instead of silently never matching.
+ */
+type LibraryWriteOutcome =
+  | { ok: true }
+  | { ok: false; discarded?: number; message: string; reason: LibraryWriteFailure };
+
 interface PlaybackSnapshot {
   /**
    * The tempo travels with the snapshot instead of being read from state, so
@@ -487,6 +517,11 @@ export default function Page() {
   // One write at a time. Two taps on SAVE before the first promise settles
   // would otherwise store the same idea twice under two different ids.
   const writeInFlight = useRef(false);
+  // A write the store refused because it would destroy entries it could not
+  // read (ADR 0037). The operation is parked whole rather than reconstructed
+  // from the flow: by the time the question is answered the flow may describe
+  // something else, and the write the user agreed to is this one.
+  const refusedWrite = useRef<PendingLibraryWrite | null>(null);
   // Memoized because the sheet restores these values whenever it opens: a new
   // object every render would reset the form under the user's typing.
   const metadataInitial = useMemo<LibraryMetadataDraft>(
@@ -979,6 +1014,7 @@ export default function Page() {
       draft: null,
       error: null,
       intent: 'edit-metadata',
+      loss: null,
       record,
       side: record.type,
       stage: 'form',
@@ -1045,20 +1081,37 @@ export default function Page() {
   );
 
   /**
-   * Every write goes through here so that the two rules the phase is strict
-   * about hold in one place: only a confirmed write reports success, and a
-   * failure changes nothing but the message on screen.
+   * Every write goes through here so that the three rules the phase is strict
+   * about hold in one place: only a confirmed write reports success, a failure
+   * changes nothing but the message on screen, and a write that would destroy
+   * entries the library could not read stops to ask first (ADR 0037).
+   *
+   * The `would-discard` refusal is handled here rather than at each call site
+   * precisely because it applies to all four of them — saving, overwriting,
+   * renaming and deleting all rewrite the whole document.
    */
   const runLibraryWrite = useCallback(
     async (
       side: LibraryResourceType,
-      operation: () => Promise<{ ok: true } | { ok: false; message: string }>,
+      operation: () => Promise<LibraryWriteOutcome>,
       success: string,
     ): Promise<void> => {
       if (writeInFlight.current) return;
       writeInFlight.current = true;
       try {
         const result = await operation();
+        if (!result.ok && result.reason === 'would-discard') {
+          // Not an error: nothing failed and nothing was written. The user is
+          // being asked a question no earlier step could have asked, because
+          // only the store knows what the stored document still holds.
+          refusedWrite.current = { operation, side, success };
+          setMetadataFlow((flow) => ({
+            ...flow,
+            loss: result.discarded ?? 0,
+            stage: 'discard-loss',
+          }));
+          return;
+        }
         if (!result.ok) {
           setMetadataFlow((flow) => ({ ...flow, error: result.message, stage: 'error' }));
           return;
@@ -1074,6 +1127,34 @@ export default function Page() {
     },
     [],
   );
+
+  /**
+   * The question has been read and answered. Consent is recorded on the store
+   * rather than passed into the retry: the store is what refused, and one
+   * confirmation covers this document only — a fresh read revokes it.
+   */
+  const handleUnreadableLossConfirm = useCallback((): void => {
+    const pending = refusedWrite.current;
+    refusedWrite.current = null;
+    // Closed before the retry rather than after it: the write is now going to
+    // happen, and leaving the question on screen while it runs would ask it
+    // twice. A failure from the retry raises the error stage on its own.
+    setMetadataFlow((flow) => ({ ...flow, stage: 'closed' }));
+    if (pending === null) return;
+    library.acknowledgeUnreadableLoss();
+    void runLibraryWrite(pending.side, pending.operation, pending.success);
+  }, [library, runLibraryWrite]);
+
+  /**
+   * Cancelled: nothing was written, nothing was consented to, and the next save
+   * asks the same question again. Returns to the form the user filled in, for
+   * the same reason a failure does (§7.2) — they have lost nothing, including
+   * their typing.
+   */
+  const handleUnreadableLossCancel = useCallback((): void => {
+    refusedWrite.current = null;
+    setMetadataFlow((flow) => ({ ...flow, stage: returnStageFor(flow.intent) }));
+  }, []);
 
   const handleSavePress = useCallback(
     (type: LibraryResourceType): void => {
@@ -1091,6 +1172,7 @@ export default function Page() {
           draft: null,
           error: null,
           intent: 'new',
+          loss: null,
           record: null,
           side: type,
           stage: 'form',
@@ -1103,6 +1185,7 @@ export default function Page() {
         draft: null,
         error: null,
         intent: 'overwrite',
+        loss: null,
         record: loaded,
         side: type,
         stage: 'choose',
@@ -1187,7 +1270,8 @@ export default function Page() {
     metadataFlow.stage === 'form' ||
     metadataFlow.stage === 'confirm' ||
     metadataFlow.stage === 'delete' ||
-    (metadataFlow.stage === 'error' && returnStageFor(metadataFlow.intent) === 'form');
+    ((metadataFlow.stage === 'error' || metadataFlow.stage === 'discard-loss') &&
+      returnStageFor(metadataFlow.intent) === 'form');
   const metadataTitle =
     metadataIntent === 'edit-metadata'
       ? `Edit ${metadataFlow.side}`
@@ -1820,6 +1904,31 @@ export default function Page() {
         onDismiss={handleMetadataErrorDismiss}
         title="Nothing was changed"
         visible={metadataFlow.stage === 'error'}
+      />
+      {/* The moment of loss (ADR 0037). Not dismissible by a tap on the
+          backdrop: this is the only time the user is told that entries the app
+          could never show them are about to stop existing, and an accidental
+          dismissal reads as "cancelled" while the count is still at stake. */}
+      <LibraryConfirmDialog
+        actions={[
+          {
+            id: 'remove',
+            label: 'CONTINUE AND REMOVE',
+            onPress: handleUnreadableLossConfirm,
+            tone: 'destructive',
+          },
+          {
+            id: 'cancel',
+            label: 'CANCEL',
+            onPress: handleUnreadableLossCancel,
+            tone: 'default',
+          },
+        ]}
+        dismissible={false}
+        message={metadataFlow.loss === null ? '' : describeUnreadableLoss(metadataFlow.loss)}
+        onDismiss={handleUnreadableLossCancel}
+        title="Some saved items cannot be kept"
+        visible={metadataFlow.stage === 'discard-loss'}
       />
       {/* The one question in front of every whole-payload replacement (§01.9).
           DISCARD AND CONTINUE is destructive because that is what it is: the

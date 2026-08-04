@@ -108,13 +108,17 @@ Implementation requirements:
   390×844**. Numbers, not adjectives.
 - State the vertical budget at 320×568 with the collapsed bar showing, and what
   it leaves for the list.
-- Record where the horizontal pager, the vertical list, and the orbit-rotation
-  gesture overlap, and which of them wins today.
+- Record where the horizontal pager, the vertical list, and the instrument's own
+  gestures overlap, and which of them wins today. (Measured at 02.1: the only
+  instrument gesture beyond taps is the Tonnetz pinch; there is no
+  orbit-rotation gesture, and the wording here was corrected on 2026-08-04 for
+  the same reason as A-02-05.)
 - Record the marquee's published specification and which of its behaviours are
   parity-testable, given the source is published in full.
 - Resolve or explicitly surface these open decisions:
   - **OD-1** — HTTPS on a device: a one-off documented procedure, or a committed
-    zero-dependency script under `scripts/`.
+    zero-dependency script under `scripts/`. **Resolved 2026-08-04**: a
+    committed `scripts/serve-https.mjs`, built in step 02.7.
   - **OD-2** — the definitive sticky summary's exact contents: state, SAVE, the
     unsaved indicator, and whether the transport readout is duplicated there.
     **Resolved 2026-08-04**: the bar carries identity, SAVE stays on the
@@ -125,12 +129,21 @@ Implementation requirements:
     decision. **Resolved 2026-08-04**: warn at the moment of loss.
   - **OD-4** — marquee parity: which published behaviours get parity tests, and
     which documented adaptations (two copies, active row only, reduced motion)
-    are deviations rather than gaps.
+    are deviations rather than gaps. **Resolved 2026-08-04**: the offset
+    arithmetic is extracted into `packages/` as a pure function and parity-tested
+    against the published source; the component itself is browser-verified and
+    every adaptation is documented in the §14.5 style.
   - **OD-5** — reduced-motion standard for the collapse and the transitions.
+    **Resolved 2026-08-04**: motion off, function intact. The bar switches on at
+    the threshold instead of fading, the marquee does not mount, transitions are
+    instant — and the header still collapses, so nothing becomes unreachable.
   - **OD-6** — added at step 02.1 by measurement, not anticipated here: the two
     sides collapse at thresholds 62–108 px apart because their headers differ in
-    height, so the sticky bar arrives at a different point on each side. Open;
-    it gates 02.3.
+    height, so the sticky bar arrives at a different point on each side.
+    **Resolved 2026-08-04**: keep the per-side thresholds — the headers genuinely
+    differ — but unify the bar's *arrival* by making its fade a fraction of each
+    side's own travel instead of a fixed 24 px, so a swipe between sides does not
+    read as a defect.
 - List what this phase must **not** regress, citing the Phase 01 verification
   sections by name.
 
@@ -212,7 +225,9 @@ Validation:
 Expected result:
 
 - At 320×568 the list is usable with the bar showing, and the instrument
-  collapses to a summary that states what is loaded and offers SAVE.
+  collapses to a summary that states what is loaded. SAVE is **not** in the bar —
+  per the OD-2 resolution it stays on the pinned transport row, where it is
+  reachable at every scroll position.
 
 CHECKPOINT → Commit message:
 `feat(play-library): Phase 02 step 02.3 — definitive collapse and sticky summary`

@@ -218,6 +218,135 @@ describe('an unreadable document blocks writes instead of being overwritten', ()
   });
 });
 
+describe('a partially unreadable document does not lose its entries silently', () => {
+  /**
+   * The exact shape measured in Phase 01 (`v0111-a`): six records stored, four
+   * of them damaged, two survive the read. Before ADR 0037 the next successful
+   * write turned that into a clean two-record document with no second word to
+   * the user. That regression is what these tests hold shut.
+   */
+  function sixWithFourDamaged(): Map<string, string> {
+    return new Map([
+      [
+        LIBRARY_STORAGE_KEY,
+        JSON.stringify({
+          version: 1,
+          records: [
+            harmonyRecord({ id: 'ok-1' }),
+            harmonyRecord({ id: 'ok-2', name: 'Chorus lift' }),
+            { id: 'damaged-1' },
+            { id: 'damaged-2', type: 'harmony' },
+            { id: 'damaged-3', type: 'rhythm', bpm: 'fast' },
+            { nothing: 'here' },
+          ],
+        }),
+      ],
+    ]);
+  }
+
+  it('refuses the first write with a count instead of dropping four entries', async () => {
+    const backing = sixWithFourDamaged();
+    const before = backing.get(LIBRARY_STORAGE_KEY);
+    const store = await loadedStore(backing);
+
+    expect(store.unreadableEntryCount()).toBe(4);
+
+    const written = await store.write([harmonyRecord({ id: 'ok-1' })]);
+    expect(written.ok).toBe(false);
+    if (written.ok) return;
+    expect(written.reason).toBe('would-discard');
+    expect(written.discarded).toBe(4);
+    // Refused means refused: the six-record document is still on disk, byte for
+    // byte, so cancelling costs the user nothing.
+    expect(backing.get(LIBRARY_STORAGE_KEY)).toBe(before);
+  });
+
+  it('writes once the loss is acknowledged, and then there is nothing left to warn about', async () => {
+    const backing = sixWithFourDamaged();
+    const store = await loadedStore(backing);
+
+    await store.write([harmonyRecord({ id: 'ok-1' })]);
+    store.acknowledgeUnreadableLoss();
+
+    const retried = await store.write([harmonyRecord({ id: 'ok-1' })]);
+    expect(retried.ok).toBe(true);
+
+    const stored = JSON.parse(backing.get(LIBRARY_STORAGE_KEY) ?? '');
+    expect(stored.records).toHaveLength(1);
+    expect(store.unreadableEntryCount()).toBe(0);
+
+    // The entries are gone, so a later save is an ordinary save: the user is
+    // not asked a second time about a loss that has already happened.
+    const later = await store.write([harmonyRecord({ id: 'ok-1' }), harmonyRecord({ id: 'ok-2' })]);
+    expect(later.ok).toBe(true);
+  });
+
+  it('refuses every write path, not only saving a new resource', async () => {
+    for (const records of [[], [harmonyRecord({ id: 'ok-1' }), harmonyRecord({ id: 'ok-2' })]]) {
+      const store = await loadedStore(sixWithFourDamaged());
+      const written = await store.write(records);
+      expect(written.ok).toBe(false);
+      if (written.ok) continue;
+      expect(written.reason).toBe('would-discard');
+    }
+  });
+
+  it('revokes consent on a fresh read, because the document may have changed', async () => {
+    const backing = sixWithFourDamaged();
+    const store = await loadedStore(backing);
+    store.acknowledgeUnreadableLoss();
+
+    await store.read();
+
+    expect(store.unreadableEntryCount()).toBe(4);
+    const written = await store.write([harmonyRecord({ id: 'ok-1' })]);
+    expect(written.ok).toBe(false);
+    if (written.ok) return;
+    expect(written.reason).toBe('would-discard');
+  });
+
+  it('asks nothing when the document decoded cleanly', async () => {
+    const backing = new Map([
+      [LIBRARY_STORAGE_KEY, JSON.stringify({ version: 1, records: [harmonyRecord()] })],
+    ]);
+    const store = await loadedStore(backing);
+
+    expect(store.unreadableEntryCount()).toBe(0);
+    expect((await store.write([harmonyRecord()])).ok).toBe(true);
+  });
+
+  it('leaves the whole-document block exactly as Phase 01 built it', async () => {
+    const backing = new Map([[LIBRARY_STORAGE_KEY, '{ not json']]);
+    installStorage(createStubStorage(backing));
+    const store = createLibraryStore();
+    await store.read();
+
+    // Unreadable-as-a-whole is a different mechanism: it blocks with
+    // `unreadable`, has no count, and no acknowledgement can unblock it.
+    expect(store.isReadFailed()).toBe(true);
+    expect(store.unreadableEntryCount()).toBe(0);
+    store.acknowledgeUnreadableLoss();
+
+    const written = await store.write([harmonyRecord()]);
+    expect(written.ok).toBe(false);
+    if (written.ok) return;
+    expect(written.reason).toBe('unreadable');
+    expect(backing.get(LIBRARY_STORAGE_KEY)).toBe('{ not json');
+  });
+
+  it('lets reset destroy the document without asking twice', async () => {
+    const backing = sixWithFourDamaged();
+    const store = await loadedStore(backing);
+
+    // Reset already names what it destroys in its own dialog (ADR 0036 §7), so
+    // a second question about the unreadable entries would be the same question.
+    const result = await store.reset();
+    expect(result.ok).toBe(true);
+    expect(store.unreadableEntryCount()).toBe(0);
+    expect(JSON.parse(backing.get(LIBRARY_STORAGE_KEY) ?? '').records).toEqual([]);
+  });
+});
+
 describe('storage failures are reported, never swallowed', () => {
   it('reports a full store as quota and leaves the previous document intact', async () => {
     const backing = new Map<string, string>();
@@ -317,6 +446,12 @@ describe('the native adapter never fakes a save', () => {
       expect(result.reason).toBe('unsupported');
     }
     expect(store.isReadFailed()).toBe(false);
+    // Nothing was read, so nothing can be lost. The zero is the truth here, and
+    // acknowledging is a no-op rather than state this adapter starts holding.
+    expect(store.unreadableEntryCount()).toBe(0);
+    store.acknowledgeUnreadableLoss();
+    expect(store.unreadableEntryCount()).toBe(0);
+    expect((await store.write([harmonyRecord()])).ok).toBe(false);
   });
 
   it('holds nothing between calls, so a write is never readable back', async () => {

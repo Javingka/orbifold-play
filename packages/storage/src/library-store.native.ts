@@ -38,6 +38,15 @@ export function createLibraryStore(): LibraryStore {
       // happen anyway. The `unsupported` result is the whole story here.
       return false;
     },
+    unreadableEntryCount(): number {
+      // No document was read, so there are no unreadable entries to lose. The
+      // zero is the truth here, not a placeholder.
+      return 0;
+    },
+    acknowledgeUnreadableLoss(): void {
+      // Nothing to acknowledge, and nothing to remember: this adapter holds no
+      // state, deliberately.
+    },
   };
 }
 

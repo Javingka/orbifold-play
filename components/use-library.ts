@@ -55,10 +55,12 @@ export interface LibraryFailure {
 export type LibraryWriteFailure = LibraryStoreFailure | LibraryMutationFailure;
 
 export type LibraryWriteResult =
-  { ok: true; record: LibraryRecord } | { ok: false; reason: LibraryWriteFailure; message: string };
+  | { ok: true; record: LibraryRecord }
+  | { ok: false; reason: LibraryWriteFailure; message: string; discarded?: number };
 
 export type LibraryDeleteResult =
-  { ok: true } | { ok: false; reason: LibraryWriteFailure; message: string };
+  | { ok: true }
+  | { ok: false; reason: LibraryWriteFailure; message: string; discarded?: number };
 
 export type LibraryResetResult =
   { ok: true } | { ok: false; reason: LibraryStoreFailure; message: string };
@@ -98,6 +100,12 @@ export interface LibraryController {
   markLoaded(record: LibraryRecord): void;
   clearLoaded(type: LibraryResourceType): void;
   resetStore(): Promise<LibraryResetResult>;
+  /**
+   * Call only after the user has answered a question naming what a save
+   * destroys. It unblocks the write that was refused with `would-discard`; the
+   * caller is expected to retry that same write immediately (ADR 0037).
+   */
+  acknowledgeUnreadableLoss(): void;
 }
 
 const EMPTY_SIDE: LibrarySideState = { loadedId: null, baseline: null };
@@ -192,9 +200,21 @@ export function useLibrary(store: LibraryStore = libraryStore): LibraryControlle
       const sorted = sortLibraryRecords(next);
       const result = await store.write(sorted);
       if (!result.ok) {
-        return { ok: false, reason: result.reason, message: result.message };
+        // Spread rather than assigned: under `exactOptionalPropertyTypes` an
+        // explicit `undefined` is not the same as an absent property.
+        return {
+          ok: false,
+          reason: result.reason,
+          message: result.message,
+          ...(result.discarded === undefined ? {} : { discarded: result.discarded }),
+        };
       }
       setRecords(sorted);
+      // The entries the codec could not read are gone from the document now, so
+      // the load-time notice would be describing a library that no longer
+      // exists. Nothing is claimed to have been recovered — they were lost, and
+      // the user was asked first.
+      if (store.unreadableEntryCount() === 0) setSkipped(0);
       return { ok: true };
     },
     [store],
@@ -284,6 +304,10 @@ export function useLibrary(store: LibraryStore = libraryStore): LibraryControlle
     return { ok: true };
   }, [store]);
 
+  const acknowledgeUnreadableLoss = useCallback((): void => {
+    store.acknowledgeUnreadableLoss();
+  }, [store]);
+
   const isDirty = useCallback(
     (type: LibraryResourceType, current: LibrarySnapshot): boolean =>
       isLibrarySideDirty(current, type === 'harmony' ? harmony.baseline : rhythm.baseline),
@@ -306,6 +330,7 @@ export function useLibrary(store: LibraryStore = libraryStore): LibraryControlle
       markLoaded,
       clearLoaded,
       resetStore,
+      acknowledgeUnreadableLoss,
     }),
     [
       status,
@@ -322,6 +347,7 @@ export function useLibrary(store: LibraryStore = libraryStore): LibraryControlle
       markLoaded,
       clearLoaded,
       resetStore,
+      acknowledgeUnreadableLoss,
     ],
   );
 }
