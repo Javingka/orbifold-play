@@ -457,6 +457,10 @@ export default function Page() {
   const [rhythmCaptureDialogOpen, setRhythmCaptureDialogOpen] = useState(false);
   const [bpm, setBpm] = useState(INITIAL_BPM);
   const [transport, setTransport] = useState<TransportState>('idle');
+  // The H/R tray belongs to the editor's transport, not to the press count of
+  // its trigger: playback also starts and stops from the library rows, so the
+  // page owns the open state and `StackedChips` follows it.
+  const [channelTrayOpen, setChannelTrayOpen] = useState(false);
   const [audioError, setAudioError] = useState<string | null>(null);
   const playbackRequest = useRef(0);
   const playingRef = useRef(false);
@@ -516,6 +520,9 @@ export default function Page() {
     setSounding(null);
     setAudioError(null);
     setTransport('idle');
+    // The channel tray describes what the editor is playing, so it closes with
+    // the sound — from every stop path, not only from the transport chip.
+    setChannelTrayOpen(false);
   }, [setSounding]);
 
   const applyPlayback = useCallback(
@@ -572,6 +579,8 @@ export default function Page() {
         setSounding(null);
         setAudioError(result.error ?? 'Unknown audio error');
         setTransport('error');
+        // Nothing is sounding and nothing will: the tray has nothing to mix.
+        setChannelTrayOpen(false);
       }
     },
     [setSounding],
@@ -712,9 +721,13 @@ export default function Page() {
       playingRef.current = false;
       setAudioError('NO SOUNDS AVAILABLE · ADD NOTES OR ACTIVE RHYTHM');
       setTransport('idle');
+      // Opened even though nothing sounds: muting both channels is one way to
+      // get here, and the toggles that undo it live inside this tray.
+      setChannelTrayOpen(true);
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
       return;
     }
+    setChannelTrayOpen(true);
     void applyPlayback(snapshot);
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
   };
@@ -950,6 +963,10 @@ export default function Page() {
         return;
       }
 
+      // Closed on purpose: H/R are the editor's mix and a quick-played record
+      // ignores them (§10), so showing them beside a sounding row would offer a
+      // control that does nothing to what is playing.
+      setChannelTrayOpen(false);
       void applyPlayback(snapshot);
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     },
@@ -1248,12 +1265,15 @@ export default function Page() {
     stopStrudel();
     playingRef.current = false;
     setTransport('idle');
+    // Same rule as everywhere else: a PLAY chip never has an open tray beside it.
+    setChannelTrayOpen(false);
   }, []);
 
   const handleRhythmCapturePreviewPause = useCallback((): void => {
     pauseStrudel();
     playingRef.current = false;
     setTransport('idle');
+    setChannelTrayOpen(false);
   }, []);
 
   const handleRhythmCaptureApply = useCallback(
@@ -1287,12 +1307,14 @@ export default function Page() {
     stopStrudel();
     playingRef.current = false;
     setTransport('idle');
+    setChannelTrayOpen(false);
   }, []);
 
   const handleHarmonyCapturePreviewPause = useCallback((): void => {
     pauseStrudel();
     playingRef.current = false;
     setTransport('idle');
+    setChannelTrayOpen(false);
   }, []);
 
   const handleHarmonyCaptureApply = useCallback(
@@ -1643,7 +1665,7 @@ export default function Page() {
       </View>
 
       <View style={styles.controls}>
-        <StackedChips>
+        <StackedChips open={channelTrayOpen}>
           <StackedChips.Trigger onPress={handleTransportToggle}>
             <View
               style={[

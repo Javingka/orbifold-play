@@ -704,6 +704,138 @@ and the device pass on the capture-apply guard.
 
 ---
 
+## V-08 / V-09 / V-10 / V-11 — failure paths and both breakpoints (step 01.11)
+
+`v0111-a.mjs`, 32 assertions, all PASS. These are the matrix rows that can be
+closed without a device; the four that cannot are listed in
+[`phase-01-handoff.md`](phase-01-handoff.md).
+
+### V-09 — a partially corrupt document
+
+A document of six records was written straight to the storage key: two sound
+ones and four damaged, each damaged differently — an unknown `type`, a BPM of
+4000, a payload that is a string instead of an object, and a record with no
+`id`.
+
+- Both survivors loaded and are listed by name.
+- The loss is stated with a count, in words: *"4 saved items could not be read
+  and were skipped. The rest of your library is intact."* — the user is not left
+  to infer it from a shorter list than they remember.
+- No damaged record appears anywhere as usable.
+- Reading did not rewrite the document: the stored string was byte-identical
+  afterwards.
+- Saving was **not** paused, correctly — this document was readable. That block
+  is for a document that fails to parse at all, which is a different state.
+
+### The consequence that follows, asserted rather than left implicit
+
+A save after that read **rewrites the document without the entries it could not
+read**: six records in, three records out (`After corruption`, `Keeper one`,
+`Keeper two`). The user was told at load time that four items were skipped, and
+the save is the moment that becomes permanent — with no second warning at the
+moment of loss. Defensible, since the entries were unreadable in the first
+place, and recorded in the handoff as Phase 02 carry-over rather than patched
+here.
+
+### V-10 — the 200-record cap
+
+With 200 harmonies stored, a confirmed SAVE was refused with *"The library is
+full. Delete a resource before saving another."* Exactly 200 records remained —
+**nothing was evicted to make room** — the new one was not written, no success
+was claimed, and the chord was still in the editor afterwards. (The per-side
+half of this row was verified separately at 01.8: with harmony full, rhythm
+still saves.)
+
+### V-08 — storage that fails, in the two ways it fails
+
+**Full.** With `setItem` throwing `QuotaExceededError`, the confirmed save shows
+*"Nothing was changed / Browser storage is full, so this resource was not
+saved."*, nothing is written, no success is claimed, and the editor still holds
+its two chords.
+
+**And recoverable from where the user is standing.** The failure dialog stays up
+with the filled-in sheet still behind it, so the retry is BACK then Continue —
+not filling the form again. With storage working, that retry saved. (The first
+version of this check tried to start a fresh save and timed out on a dialog the
+app was right to keep open; the harness was wrong, not the app.)
+
+**Blocked.** With `localStorage` itself throwing on access — installed before any
+app script runs — the app still comes up, says *"Browser storage is unavailable,
+so the library cannot be read or saved. Private browsing or blocked site data is
+the usual cause."*, and does **not** show "Nothing saved yet": an empty library
+is a claim, and it would be a false one here.
+
+### V-11 — 320×568 and 390×844
+
+At both sizes, with six records listed: the list renders all six, the page has
+**no horizontal overflow** (`scrollWidth - innerWidth = 0`), and both row
+controls measure a full **44 × 44**.
+
+69 elements extend past the right edge at both widths — and that number is the
+same at 320 and at 390, which is what gave it away: they are the pager's other
+page and the chord strip, both parked off-screen inside horizontal scrollers on
+purpose. Counting only elements with no scrollable ancestor, the number that
+matters is **0**: nothing overflows where it cannot be reached.
+
+---
+
+## Channel tray vs. the transport — defect found on a device
+
+**Reported by the Pilot, on a phone.** Quick-play a saved rhythm from its row,
+then stop it with the bottom transport chip: the secondary `HARMONY` / `RHYTHM`
+chips slid out on the press that *stopped* the sound and stayed on screen next
+to a chip reading `▶  PLAY`. Those chips are supposed to appear only while the
+transport is engaged.
+
+**Cause.** `StackedChips` — the adapted ReactICX component — kept its own `isOpen`
+and inverted it on every trigger press. That is correct where the trigger is the
+only thing that can change what the tray describes. Here it is not: playback also
+starts and stops from the library rows, so the count and the transport drifted
+apart by exactly one press. Quick-play started the sound without a trigger press;
+the next press stopped the sound *and* flipped the tray open.
+
+**Fix.** `StackedChips` gained an optional `open` prop. When it is given, the
+owner decides and the trigger no longer toggles (`isOpen = open ?? selfOpen`, so
+the published uncontrolled behaviour is untouched for any other caller). The page
+holds `channelTrayOpen` and drives it from the transport, not from presses:
+opened when the editor starts playing and when the transport refuses for want of
+sound, closed on every stop path, on a hard audio error, and on quick-play.
+
+Two of those deserve their reason stated. The refusal path opens the tray on
+purpose — muting both channels is one way to reach *"NO SOUNDS AVAILABLE"*, and
+the toggles that undo it live inside the tray. Quick-play closes it on purpose,
+because H/R are the editor's mix and a played record ignores them (§10): leaving
+them out would offer a control that does nothing to what is sounding.
+
+**Measured** (`tray-fix.mjs`, 390×844, 23/23 pass). The tray is read off the
+rendered page — the animated container's opacity and `pointer-events`, plus
+whether the chip inside it is actually hit by `elementsFromPoint`, because a
+transparent tray that still swallowed taps would be a different bug with the same
+screenshot.
+
+| Sequence | Tray | Chip |
+| --- | --- | --- |
+| First paint | closed, opacity 0, not hittable | `▶  PLAY` |
+| Editor PLAY | open, opacity 1, hittable | `■  STOP` |
+| HARMONY tapped while open | stays open, label flips to `HARMONY` | `■  STOP` |
+| Editor STOP | closed | `▶  PLAY` |
+| Quick-play `Slow` | closed | `■  STOP` |
+| **Transport STOP after quick-play** | **closed** — the reported defect | `▶  PLAY` |
+| Editor PLAY, then quick-play under it | closed | — |
+| Row's own Stop | closed | `▶  PLAY` |
+| Both channels muted, PLAY pressed | open, so the mute can be undone | `▶  PLAY` |
+
+The same harness was run once against the pre-fix code: the row under test
+failed there with `opacity 1, hittable true`, which is the Pilot's report
+reproduced, along with two further failures from the same off-by-one press
+count. A check that cannot fail proves nothing, so this one was made to fail
+first.
+
+**Not covered by this run.** Whether the animation *feels* right on a phone, and
+the haptics that go with it. Both need the device.
+
+---
+
 ## Other observations from the same session
 
 - **List states exercised live**, not only by reading the code: populated
