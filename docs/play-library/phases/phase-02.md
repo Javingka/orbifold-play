@@ -396,6 +396,12 @@ CHECKPOINT → Commit message:
   load, quick-play, delete.
   - Validation method: `operability`
 - **A-02-09** — The same sequence works in Safari as well as Chrome.
+  **Re-scoped by the Pilot on 2026-08-05 to desktop Safari on the Mac**: no
+  iPhone is available, so iOS Safari cannot be reached. Desktop Safari is the
+  same WebKit engine and covers where the risk is — `localStorage`, Web Audio
+  and layout under WebKit instead of Blink. iOS Safari's own touch handling,
+  storage eviction and home-screen install stay **untested**, and the handoff
+  must say so rather than let "Safari" imply the phone.
   - Validation method: `manual`
 - **A-02-10** — With a screen reader on, each saved row is announced as one item
   with its two controls announced separately, and the discard dialog is
@@ -445,6 +451,29 @@ CHECKPOINT → Commit message:
   phase.** It is a refactor, this is a feature phase, and mixing them makes both
   unreviewable. It belongs in its own phase with its own inventory, and the
   Phase 02 handoff must repeat that it is still owed.
+
+## Carried to Phase 03 scoping
+
+- **No BPM control on the base harmony and rhythm screens.** Found by the Pilot
+  on 2026-08-05 while attempting the A-02-07 ear pass, and confirmed in the
+  code: `bpm` is a single global state (`src/app/index.tsx:488`, initial 120)
+  and only four call sites write it — loading a saved record restores its BPM
+  (lines 899, 917) and the two capture dialogs apply a detected tempo when
+  `USE THIS BPM IN ORBIFOLD` is checked (lines 1371, 1414). The base screens
+  render the value as read-only text. Microphone capture, the only path to a
+  different tempo, needs a secure context, so on a phone over plain HTTP there
+  is **no way at all** to save two resources at different BPMs.
+
+  The consequence for this phase: BPM is stored on every record and restored on
+  load, but in practice every resource saved without going through capture is
+  saved at 120, which makes that restore hard to observe. Phase 01 already
+  assumed an editor-side BPM change was reachable (`phase-01.md:355`).
+
+  **Deferred by the Pilot on 2026-08-05 to Phase 03 scoping**, not folded into
+  Phase 02. This is a missing instrument control, not a library defect, and
+  Phase 02 is list, collapse, marquee and polish. Recorded here so the Phase 02
+  handoff carries it forward and it is decided with an inventory behind it
+  rather than improvised.
 
 ## ADR Triggers
 

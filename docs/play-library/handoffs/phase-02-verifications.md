@@ -13,6 +13,179 @@ the session scratchpad and are diagnostic only — nothing from them ships.
 
 ---
 
+## A-02-07 — the ear pass (Pilot, on a device, 2026-08-05)
+
+Phase 01 measured the audio graph and refused to call it a pass: voices were
+scheduled, and 0 voices sounded in the 2.5 s after Stop. That proves the code
+does the right thing, not that a player hears the right thing. This is the
+listening that measurement cannot replace, and it is the Pilot's, not the
+Machine's.
+
+Run against the Expo web dev build over the LAN, on the Pilot's phone.
+
+| # | Checked | Result |
+| --- | --- | --- |
+| 1.2 | Quick-play a saved harmony — the saved chords, in the saved order | **Pass** |
+| 1.2b | Quick-play a saved rhythm — the saved pattern, not another | **Pass** |
+| 1.3 | Stop from the row while it sounds — cuts immediately, no tail | **Pass** |
+| 1.4 | Stop from the bottom transport chip instead — same | **Pass** |
+| 1.5 | The editor is byte-identical after playback | **Pass** |
+| 1.6 | Chip tray after quick-play + transport Stop; animation feel | **Pass** — the Pilot reports the animation needs no adjustment |
+
+1.6 is the defect the Pilot found on a device in Phase 01: the `HARMONY` /
+`RHYTHM` chips slid out on the press that *stopped* the sound and stayed open
+next to a chip reading `▶ PLAY`. The fix was measured at 23/23 in Phase 01
+(`tray-fix.mjs`), but whether it *feels* right on a phone could only be answered
+here. It does, so step 02.6 has nothing to tune on this account.
+
+**A-02-07 closes.** Prior V-05 / V-06 close with it.
+
+### What this pass could not cover, and why
+
+**Tempo.** Every resource in the test was saved at 120 BPM, because there is no
+way to save one at any other tempo — see the BPM finding below. So "a
+quick-played record sounds at *its saved* BPM" was not discriminated: all the
+records had the same one. What was verified is that the saved musical content
+sounds as saved and that Stop is immediate.
+
+### The BPM finding this pass surfaced
+
+The original step 1.1 asked the Pilot to save two rhythms at clearly different
+tempos and hear the difference. **It was not performable**, and the Pilot said
+so. Confirmed in the code:
+
+- `bpm` is one global state, `src/app/index.tsx:488`, initialised to 120.
+- Only four sites write it: loading a saved record restores its BPM (lines 899,
+  917), and the two capture dialogs apply a detected tempo when
+  `USE THIS BPM IN ORBIFOLD` is checked (lines 1371, 1414).
+- The base harmony and rhythm screens show the value as read-only text only.
+- Microphone capture — the sole path to a different tempo — requires a secure
+  context (`packages/audio/src/harmony-capture.web.ts:160`). Over plain HTTP on
+  the LAN there is no capture on a phone, so there is no way at all to save two
+  resources at different BPMs.
+
+BPM is stored on every record and restored on load, yet in practice everything
+saved outside capture is saved at 120, which makes that restore nearly
+unobservable. Phase 01 already assumed an editor-side BPM change was reachable
+(`phase-01.md:355`).
+
+**Deferred by the Pilot on 2026-08-05 to Phase 03 scoping** — a missing
+instrument control, not a library defect, and outside a phase scoped to list,
+collapse, marquee and polish. Recorded in
+[`phase-02.md`](../phases/phase-02.md) under "Carried to Phase 03 scoping".
+
+The step-1.1 error was the Machine's: the instruction was written without
+checking that the control it depended on existed.
+
+### A-02-10 was NOT run in this session
+
+The screen-reader block was offered alongside the ear pass and, on checking,
+**the Pilot did not run it**. It is recorded here as not done rather than
+folded into the ear pass's result, because a claimed accessibility pass that
+never happened is worse than an open row.
+
+Prior **V-B** therefore stays where Phase 01 left it: structure verified in the
+accessibility tree, screen-reader pass owed. **A-02-10 remains open.**
+
+A hardware constraint became visible at the same time: **the Pilot has no
+iPhone.** VoiceOver is Apple-only, so the pass has to be run either with
+VoiceOver on the Mac or with TalkBack on Android. Neither is iOS, and that limit
+belongs in the record whichever is chosen.
+
+### A-02-09 re-scoped to desktop Safari — Pilot decision, 2026-08-05
+
+A-02-09 as written asks for the save/reload/load/quick-play/delete sequence in
+Safari as well as Chrome, and Phase 01's V-13 was partial for the same reason:
+Chrome only. With no iPhone available, iOS Safari cannot be reached at all.
+
+**Decided by the Pilot: run it in desktop Safari on the Mac.** Same WebKit
+engine, available immediately, and it covers where the real risk lives —
+`localStorage` behaviour, Web Audio, and layout under WebKit rather than Blink.
+What it does not cover, and what must stay stated rather than implied: **iOS
+Safari's own behaviour is untested** — its touch handling, its stricter
+storage eviction under pressure, and installation to the home screen.
+
+### The desktop Safari run — Pilot, 2026-08-05
+
+**The library sequence passes.** Audio, save, load and delete all behaved as in
+Chrome. That is the whole of what A-02-09 asks, and on its own terms the row
+closes.
+
+**But two visual defects were found in the same session, and they are not the
+library's.** Recording the row as a clean pass without them would be a hollow
+pass — the app is substantially harder to use in Safari than in Chrome:
+
+1. **Tonnetz note names do not render.**
+2. **The scale picker (harmony) and the sound picker (rhythm) do not present
+   correctly, and nothing can be edited in either.**
+
+Both were then measured in Safari over WebDriver and in Chrome over CDP at the
+same window size, with the same page-side probe (`probe.mjs`, run by
+`safari-02.mjs` and `chrome-02.mjs`), so the two runs are actually comparable.
+**The measurement contradicted the first hypothesis on both counts**, which is
+why it was worth running: `backdrop-filter` inside a transformed ancestor and a
+`line-height` taller than its container were both plausible and both wrong.
+
+#### Defect A — the pickers are empty, and it is not a Safari bug
+
+Measured at 1100×900 in **both** browsers, byte-identical geometry:
+
+| | Safari 26.6 | Chrome 150 |
+| --- | --- | --- |
+| Dialog content box | l 335, r 765, w 430 | l 335, r 765, w 430 |
+| Cards found | 8 | 8 |
+| Cards inside the box | **0** | **0** |
+| First card left edge | **838** | **838** |
+| Scroller | l 335, w 430, `scrollLeft` 0, `scrollWidth` 1828 | identical |
+
+**Cause, confirmed arithmetically.** `components/scale-blur-carousel.tsx:114`
+sets `contentContainerStyle={{ paddingHorizontal: Math.max(0, (width - ITEM_WIDTH) / 2) }}`
+where `width` comes from `useWindowDimensions()` — the **window**, not the
+carousel. The dialog content box is `maxWidth: 430`. At a 1100 px window the
+leading padding is `(1100 − 104) / 2 = 498`; the scroller starts at 335, so the
+first card lands at `335 + 498 + 5 = 838`, exactly what both browsers report.
+Every card is pushed outside a box with `overflow: 'hidden'`, so the picker
+looks like an empty band and no card can be clicked.
+
+`components/rhythm-sound-carousel.tsx:121` has the identical line with
+`ITEM_WIDTH = 106`, which is why both pickers fail the same way.
+
+**The trigger is window width, not engine**: at 390×844 in Chrome the box is
+the full 390 px, padding is 143, the first card lands at l 148 and 2 cards are
+inside. That is why the phone was fine and the desktop was not — and it means
+the defect reaches any window wider than 430 px, tablets and desktop included,
+in every browser.
+
+#### Defect B — the invisible text, and this one is Safari's
+
+DOM state is identical in both browsers: font stack
+`-apple-system, BlinkMacSystemFont, …` resolved the same, `color`
+`rgb(34, 36, 42)`, `visibility: visible`, `opacity` 0.94, no filter, no
+`mix-blend-mode`, glyph box 18 px tall inside a 20 px badge, `insideBadge: true`.
+Nothing in the DOM explains why it does not paint.
+
+`elementsFromPoint` at the glyph's centre returns the same stack in both: a
+**`CANVAS` on top** — the Skia/CanvasKit WebGL2 surface, 1100×420 at top 103 —
+with the badge and its label beneath it in DOM order.
+
+**Proven causally, not inferred.** Setting `visibility: hidden` on the canvases
+in Safari and re-shooting makes **every note badge and every chord label
+appear** (`safari-canvas-off.png` against `safari-canvas-on.png`). The canvas is
+what hides them. In Chrome the same canvas sits in the same place and the labels
+show through, so it composites transparently there and opaquely in WebKit. The
+triangles still paint in Safari because the canvas draws them — it is the
+transparent background of that canvas that WebKit fills in.
+
+#### Disposition
+
+Both defects are **instrument-side, not library-side**, and outside a phase
+scoped to list, collapse, marquee and polish. Defect A is a one-line width
+source in two files; defect B is a WebGL surface-alpha question in the Skia
+layer and is not a one-liner. Their disposition is the Pilot's call, recorded
+once made.
+
+---
+
 ## V-02.2 — a save no longer discards unreadable entries in silence (step 02.2)
 
 Closes the Phase 01 carry-over recorded in
