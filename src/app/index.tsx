@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import * as Haptics from 'expo-haptics';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { LayoutChangeEvent } from 'react-native';
 import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -107,14 +108,15 @@ const SCALE_OPTIONS: readonly ScaleCarouselOption[] = [
   },
 ];
 
-// Harmony page bands below the stage: readout (~54) + view-mode indicator (24)
-// + harmony sequence strip (48). Together with the stage they form the
-// collapsing parallax header (play-library Phase 01, inventory §3).
-const HARMONY_HEADER_EXTRA = 126;
-
-// Rhythm page bands below the stage: readout (~54) + view-mode indicator (24).
-// It has no sequence strip, so its collapsing header is that much shorter.
-const RHYTHM_HEADER_EXTRA = 78;
+// The bands below the stage — readout, view-mode indicator, and on harmony the
+// sequence strip — are measured, not assumed: together with the stage they form
+// the collapsing parallax header, and a wrong height puts the collapse
+// threshold in the wrong place. These are first-frame estimates only, replaced
+// by the measured height as soon as the bands lay out (step 02.3). They were
+// the shipped constants through Phase 01, and `phase-02-inventory.md` §3 records
+// the heights they produced at 320 and 390.
+const HARMONY_BANDS_ESTIMATE = 126;
+const RHYTHM_BANDS_ESTIMATE = 78;
 
 /**
  * Why a store can refuse to save, in the two registers the bar needs: a word
@@ -147,18 +149,45 @@ function saveUnavailability(status: LibraryStatus): SaveUnavailable | null {
 }
 
 /**
- * The collapsed bar over the instrument: the library's identity for the side.
+ * The collapsed bar over the instrument: the library's identity for the side,
+ * and what that side is currently playing from (OD-2, resolved 2026-08-04).
  *
  * `count` is null until the store answers, and stays null when it cannot: a
  * `· 0` on an unsupported or failed store would claim an empty library.
+ *
+ * `loaded` is the record this side was loaded from, or null. Once the header is
+ * collapsed the instrument is off screen, so the bar is the only thing left
+ * that can say which saved resource is open; without it the user scrolls a list
+ * with no way to tell which row they are already in. SAVE is deliberately not
+ * here — it stays on the pinned transport row, reachable at every scroll
+ * position (§13.1 recorded exception).
+ *
+ * The name is clipped to one line for now. The marquee that lets a long name
+ * read in full is step 02.4.
  */
-function LibraryBar({ count, label }: { count: number | null; label: string }) {
+function LibraryBar({
+  count,
+  label,
+  loaded,
+}: {
+  count: number | null;
+  label: string;
+  loaded: LibraryRecord | null;
+}) {
   return (
     <View style={styles.libraryBar}>
       <Text numberOfLines={1} style={styles.libraryBarText}>
         {label}
         {count === null ? '' : ` · ${count}`}
       </Text>
+      {loaded ? (
+        <View style={styles.libraryBarLoaded}>
+          <Text numberOfLines={1} style={styles.libraryBarName}>
+            {loaded.name}
+          </Text>
+          <Text style={[styles.libraryBarText, styles.libraryBarBpm]}>· {loaded.bpm} BPM</Text>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -472,6 +501,18 @@ export default function Page() {
   const { height: screenHeight, width: screenWidth } = useWindowDimensions();
   const rhythmStageHeight = Math.max(270, Math.min(360, screenHeight * 0.43));
   const harmonyStageHeight = Math.max(284, Math.min(420, screenHeight * 0.5));
+  // Measured band heights behind each side's collapsing header. The bands sit
+  // inside a header whose height is derived from them, but they are content-
+  // sized and never stretch, so the measurement settles after one pass rather
+  // than feeding back into itself.
+  const [harmonyBandsHeight, setHarmonyBandsHeight] = useState(HARMONY_BANDS_ESTIMATE);
+  const [rhythmBandsHeight, setRhythmBandsHeight] = useState(RHYTHM_BANDS_ESTIMATE);
+  const measureHarmonyBands = useCallback((event: LayoutChangeEvent): void => {
+    setHarmonyBandsHeight(event.nativeEvent.layout.height);
+  }, []);
+  const measureRhythmBands = useCallback((event: LayoutChangeEvent): void => {
+    setRhythmBandsHeight(event.nativeEvent.layout.height);
+  }, []);
   const [view, setView] = useState<InstrumentView>('harmony');
   const [selected, setSelected] = useState<FiniteTonnetzFace | null>(null);
   const [sequence, setSequence] = useState<readonly HarmonySequenceEntry[]>([]);
@@ -507,6 +548,13 @@ export default function Page() {
   } | null>(null);
   const harmonyCount = library.records.filter((record) => record.type === 'harmony').length;
   const rhythmCount = library.records.filter((record) => record.type === 'rhythm').length;
+  // What the collapsed bar names, per OD-2: the resource this side was loaded
+  // from. Null when nothing is loaded — the bar then carries identity alone
+  // rather than naming something that is not there.
+  const loadedHarmony =
+    library.records.find((record) => record.id === library.harmony.loadedId) ?? null;
+  const loadedRhythm =
+    library.records.find((record) => record.id === library.rhythm.loadedId) ?? null;
   // The metadata flow as one value, so the sheet and its two dialogs can never
   // disagree about which record is being edited. `record` survives closing on
   // purpose: the sheet animates out over ~180 ms and would otherwise resize and
@@ -1615,34 +1663,37 @@ export default function Page() {
                               visible={scaleDialogOpen}
                             />
                           </View>
-                          <View style={styles.readout}>
-                            <Text style={styles.readoutValue}>{selectedLabel}</Text>
-                            <Text style={styles.readoutHint}>
-                              TAP TRIANGLES · BUILD YOUR SEQUENCE
-                            </Text>
+                          <View onLayout={measureHarmonyBands}>
+                            <View style={styles.readout}>
+                              <Text style={styles.readoutValue}>{selectedLabel}</Text>
+                              <Text style={styles.readoutHint}>
+                                TAP TRIANGLES · BUILD YOUR SEQUENCE
+                              </Text>
+                            </View>
+                            <ViewModeIndicator active="harmony" />
+                            <SkiaReady>
+                              <HarmonySequence
+                                getCycle={getStrudelCycle}
+                                isPlaying={transport === 'playing' && harmonyIncluded}
+                                labelFor={chordLabel}
+                                onClear={handleClearSequence}
+                                onDurationChange={handleChordDurationChange}
+                                onMuteToggle={handleChordMuteToggle}
+                                onRemove={handleRemoveChord}
+                                scaleMode={selectedScale.mode}
+                                scaleRootPc={selectedScale.rootPc}
+                                sequence={sequence}
+                              />
+                            </SkiaReady>
                           </View>
-                          <ViewModeIndicator active="harmony" />
-                          <SkiaReady>
-                            <HarmonySequence
-                              getCycle={getStrudelCycle}
-                              isPlaying={transport === 'playing' && harmonyIncluded}
-                              labelFor={chordLabel}
-                              onClear={handleClearSequence}
-                              onDurationChange={handleChordDurationChange}
-                              onMuteToggle={handleChordMuteToggle}
-                              onRemove={handleRemoveChord}
-                              scaleMode={selectedScale.mode}
-                              scaleRootPc={selectedScale.rootPc}
-                              sequence={sequence}
-                            />
-                          </SkiaReady>
                         </View>
                       }
-                      headerHeight={harmonyStageHeight + HARMONY_HEADER_EXTRA}
+                      headerHeight={harmonyStageHeight + harmonyBandsHeight}
                       overlay={
                         <LibraryBar
                           count={library.status === 'ready' ? harmonyCount : null}
                           label="SAVED HARMONIES"
+                          loaded={loadedHarmony}
                         />
                       }
                     >
@@ -1703,20 +1754,23 @@ export default function Page() {
                               visible={rhythmSoundDialogOpen}
                             />
                           </View>
-                          <View style={styles.readout}>
-                            <Text style={styles.readoutValue}>{rhythmLabel}</Text>
-                            <Text style={styles.readoutHint}>
-                              ← SWIPE FOR HARMONY · {bpm} BPM · TOUCH THE ORBITS
-                            </Text>
+                          <View onLayout={measureRhythmBands}>
+                            <View style={styles.readout}>
+                              <Text style={styles.readoutValue}>{rhythmLabel}</Text>
+                              <Text style={styles.readoutHint}>
+                                ← SWIPE FOR HARMONY · {bpm} BPM · TOUCH THE ORBITS
+                              </Text>
+                            </View>
+                            <ViewModeIndicator active="rhythm" />
                           </View>
-                          <ViewModeIndicator active="rhythm" />
                         </View>
                       }
-                      headerHeight={rhythmStageHeight + RHYTHM_HEADER_EXTRA}
+                      headerHeight={rhythmStageHeight + rhythmBandsHeight}
                       overlay={
                         <LibraryBar
                           count={library.status === 'ready' ? rhythmCount : null}
                           label="SAVED RHYTHMS"
+                          loaded={loadedRhythm}
                         />
                       }
                     >
@@ -2108,6 +2162,24 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     letterSpacing: 1.7,
   },
+  // The loaded resource sits on the bar's trailing edge. It shrinks before the
+  // side's own identity does, and the BPM never shrinks at all: a truncated
+  // tempo would read as a different tempo.
+  libraryBarLoaded: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    flexShrink: 1,
+    gap: 6,
+    paddingLeft: 10,
+  },
+  libraryBarName: {
+    color: '#c3c9d8',
+    flexShrink: 1,
+    fontSize: 10,
+    fontWeight: '700',
+    letterSpacing: 0.6,
+  },
+  libraryBarBpm: { flexShrink: 0 },
   // Same 44 px target and pill shape as the transport chip it sits beside.
   librarySave: {
     alignItems: 'center',

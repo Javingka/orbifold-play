@@ -402,3 +402,145 @@ Screenshots kept with the run: `v022-loaded.png`, `v022-question.png`,
 sequence on the Pilot's phone over HTTPS (A-02-08) and in Safari (A-02-09)
 remains owed, and a save that discards entries is exactly the kind of behaviour
 worth confirming on the device where the user's work actually lives.
+
+---
+
+## V-02.3 — the collapse is measured, and the bar arrives with room to spare (step 02.3)
+
+Instrument: Expo web dev build on `127.0.0.1:8081`, headless Chrome over CDP,
+device scale factor 2, at **320×568 and 390×844**, both sides, with a seven-record
+seed written straight into `orbifold-play:library:v1` (five harmonies, two
+rhythms). Harness: `collapse.mjs` sweeps the scroll travel; `collapse2.mjs`
+covers reduced motion, the bar's contents and the pinned transport;
+`seed.mjs` holds the seed both share. Diagnostic only — nothing here ships.
+
+### What changed and why
+
+Three things, each answering a requirement of the step rather than a preference.
+
+**1. The header height is measured, not assumed.** `HARMONY_HEADER_EXTRA = 126`
+and `RHYTHM_HEADER_EXTRA = 78` were constants added to the stage height to get
+the collapse threshold. The step forbids "constants that happen to work at one
+width", and the measurement shows that is exactly what one of them was:
+
+| | stage | old constant | **measured bands** |
+| --- | --- | --- | --- |
+| 320 harmony | 284 | 126 | **125** |
+| 390 harmony | 420 | 126 | **125** |
+| 320 rhythm | 270 | 78 | **88** |
+| 390 rhythm | 360 | 78 | **77** |
+
+The rhythm constant was tuned at 390 and was **10 px short at 320**. The cause is
+measured, not guessed: the rhythm readout hint
+(`← SWIPE FOR HARMONY · 120 BPM · TOUCH THE ORBITS`) is **22 px tall at 320 and
+11 px at 390** — it wraps to a second line on the narrow screen. The bands are
+now measured with `onLayout`, and the constants survive only as first-frame
+estimates.
+
+**2. The bar arrives at a fraction of each side's travel (OD-6), completing
+before the end of it (F-2).** `BAR_ARRIVAL_FRACTION = 0.82`,
+`BAR_FADE_FRACTION = 0.25` in `components/parallax-header-scroll.tsx`, replacing
+a fixed 24 px fade window ending exactly at the threshold. Opacity and
+interactivity now switch at the same offset, so there is no invisible bar
+swallowing taps and no visible bar ignoring them.
+
+**3. The bar carries the loaded resource (OD-2).** `LibraryBar` gained the
+record's name and BPM. Once collapsed, the instrument is off screen and the bar
+is the only thing left that can say which saved resource is open. SAVE stays on
+the pinned transport row, per the §13.1 recorded exception.
+
+### Measured: before and after, same harness, same seed
+
+| | 320 harmony | 320 rhythm | 390 harmony | 390 rhythm |
+| --- | --- | --- | --- | --- |
+| Header height **before** | 410 | 348 | 546 | 438 |
+| Header height **after** | **409** | **358** | **545** | **437** |
+| Max scroll after | 371 | 314 | 501 | 393 |
+| Bar fully on **before** | 368 | 304 | **never** | **never** |
+| Margin past it **before** | 4 px | **0 px** | — | — |
+| Bar fully on **after** | 300 | 260 | 412 | 324 |
+| **Margin past it after** | **71 px** | **54 px** | **89 px** | **69 px** |
+| Arrival ÷ travel after | 0.822 | 0.828 | 0.822 | 0.824 |
+| Fade span after | 88 px | 80 px | 124 px | 96 px |
+| Rows visible at rest | 0 | 0 | 2 | 2 |
+| Rows visible collapsed | 5 (all) | 2 (all) | 5 (all) | 2 (all) |
+| Page horizontal overflow | 0 | 0 | 0 | 0 |
+
+Two things in that table are worth stating plainly rather than leaving in the
+numbers.
+
+**The "never" is the point of the step.** At 390, on both sides, the old bar did
+not reach full opacity anywhere in the sweep. That is finding F-2 made concrete:
+with 0 px of slack past the threshold, full opacity existed only on the single
+final pixel of travel, and the sweep's 4 px resolution stepped over it. A
+rounding difference or a rubber-band on a real device landed the user at ~92 %
+opacity with no way to go further.
+
+**Arrival is now a consistent fraction of travel across both sides and both
+widths** — 0.822 to 0.828 — which is what OD-6 asked for. Before, the fade
+window was a fixed 24 px, which is 6.6 % of harmony's travel at 320 and 7.6 % of
+rhythm's: the same absolute distance meant a different gesture on each side.
+
+Rows at rest (0/0 at 320, 2/2 at 390) and rows collapsed (all, on both sides)
+reproduce `phase-02-inventory.md` §3 exactly, which is the reason to trust the
+harness on the numbers that did change.
+
+### The three assertions the sweep does not cover
+
+Measured by `collapse2.mjs` at 390×844:
+
+| Assertion | Measured |
+| --- | --- |
+| **Transport pinned outside the scroller** (AGENTS.md invariant) | `transportInsideScroller: false`; its top is **786.0 at rest and 786.0 collapsed** — it does not move |
+| **OD-2 — bar names the loaded resource** | with `Beta` loaded the bar reads `SAVED HARMONIES · 5` … `Beta · 96 BPM`; 96 is the record's own BPM, not the global one |
+| **OD-5 — motion off, function intact** | partial-opacity samples across the sweep: **16 with motion, 0 with `prefers-reduced-motion: reduce`** — the bar steps rather than ramps, at the same offset (416). Header travel is **501 px reduced vs 275.5 px with motion**, and 501 × 0.55 = 275.5 exactly: only the parallax rate differs, the header still fully collapses |
+
+`collapse-320-collapsed.png` shows the expected result of the step: at 320×568,
+all five rows readable, `Beta` marked as loaded, the bar carrying
+`SAVED HARMONIES · 5` and `Beta · 96 BPM`, and PLAY and SAVE pinned below.
+
+### Negative runs
+
+Neither harness had ever failed, so on its own neither proved anything.
+
+- **`collapse.mjs` against the pre-02.3 source** (`git stash push` on the two
+  touched paths, restored after) produced the "before" column above: margins of
+  4 px and 0 px, and no arrival at all at 390. It distinguishes the two states.
+- **The harness caught its own defect first.** Its initial transport check
+  matched a `▶` glyph and reported `transportInsideScroller: true` with the
+  transport moving 472 px — which would have been a headline invariant
+  violation. It was the probe: every library row carries its own ▶ quick-play
+  control, and the match found a row inside the scroller. Re-anchored on SAVE's
+  `aria-label`, the same run reports the transport pinned and unmoved. Recorded
+  because a harness that can produce a false alarm this large is worth
+  distrusting until it is anchored on something stable.
+- Two further probe defects were found and fixed before any number was believed:
+  reading opacity synchronously after setting `scrollTop` (Reanimated applies it
+  a frame later, so everything read 0), and matching the bar by text across the
+  whole document (the carousel keeps both pages mounted, so the rhythm run was
+  reading the harmony bar).
+
+### Validation run for 02.3
+
+| Gate | Result |
+| --- | --- |
+| `pnpm typecheck` | clean |
+| `pnpm lint` | clean |
+| `pnpm test` | 190 passed, 22 files |
+| `pnpm build:web` | exported to `dist` |
+
+The Phase 01 checks named in `phase-02-inventory.md` §10 that this step could
+disturb were re-run, not assumed: V-04 and the channel-tray section are covered
+by the suite above; "nothing unreachable outside a scroller at both breakpoints"
+is the rows-collapsed and horizontal-overflow rows of the table; the pinned
+transport is measured above.
+
+### Not claimed
+
+No unit test covers the collapse: what it asserts is rendered geometry under
+scroll, which is what the browser runs are. The arrival offsets have 4 px
+resolution — the sweep's step — so `0.822` is `0.822 ± 0.011`, which is well
+inside the difference being claimed. Touch-dragging on a real touchscreen is
+untested; the sweep sets `scrollTop` programmatically. `0.82` is a chosen number,
+not a derived one: it buys the margin F-2 asked for, and no user has yet said
+whether the bar arriving that early feels right.

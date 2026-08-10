@@ -17,7 +17,9 @@
 //
 // Preserved observable behavior: the header translates at a reduced rate
 // relative to scroll, scales on overscroll unless disabled, the overlay bar
-// appears past the header height, and scrollEventThrottle is 16.
+// appears as the header scrolls past, and scrollEventThrottle is 16. Where the
+// bar arrives within that travel is ours, not the reference's — see
+// BAR_ARRIVAL_FRACTION.
 import React, { useCallback, useRef, useState } from 'react';
 import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import Animated, {
@@ -36,8 +38,9 @@ interface ParallaxHeaderScrollProps {
   disableScale?: boolean;
   header: React.ReactNode;
   headerHeight: number;
-  // Height of the collapsed overlay bar; the overlay appears once the header
-  // has scrolled past all but this much of itself.
+  // Height of the collapsed overlay bar. The header's collapse travel is what
+  // is left of it once this much is subtracted, and the bar arrives at a
+  // fraction of that travel.
   overlay?: React.ReactNode;
   overlayHeight?: number;
   // Effective header movement rate relative to scroll. 1 scrolls with the
@@ -48,6 +51,20 @@ interface ParallaxHeaderScrollProps {
 
 const DEFAULT_OVERLAY_HEIGHT = 44;
 const DEFAULT_PARALLAX_RATE = 0.55;
+
+// Where the overlay bar finishes arriving, as a fraction of this header's own
+// collapse travel, and how much of that travel it fades over (OD-6, resolved
+// 2026-08-04). Two headers of different heights keep their own thresholds —
+// they genuinely are different heights — but the bar arrives at the same point
+// in each one's travel, so swiping between sides does not read as a bug.
+//
+// It finishes before the end rather than at it, which is finding F-2 of
+// `phase-02-inventory.md`: the slack past the threshold was measured at 0 px in
+// three of four cases, so a bar that reached full opacity at the threshold
+// reached it only on the final scrollable pixel, and a rounding difference or a
+// rubber-band on a real device left the user just short of it.
+const BAR_ARRIVAL_FRACTION = 0.82;
+const BAR_FADE_FRACTION = 0.25;
 
 export function ParallaxHeaderScroll({
   children,
@@ -76,11 +93,15 @@ export function ParallaxHeaderScroll({
   }, []);
 
   const collapseThreshold = Math.max(0, headerHeight - overlayHeight);
+  // The bar is opaque and interactive from the same offset: an invisible bar
+  // that swallows taps and a visible bar that ignores them are both lies.
+  const barArrival = collapseThreshold * BAR_ARRIVAL_FRACTION;
+  const barFadeStart = Math.max(0, barArrival - collapseThreshold * BAR_FADE_FRACTION);
 
   const onScroll = useAnimatedScrollHandler({
     onScroll: (event) => {
       scroll.value = event.contentOffset.y;
-      scheduleOnRN(applyCollapsed, event.contentOffset.y >= collapseThreshold);
+      scheduleOnRN(applyCollapsed, event.contentOffset.y >= barArrival);
     },
   });
 
@@ -104,14 +125,11 @@ export function ParallaxHeaderScroll({
   });
 
   const overlayStyle = useAnimatedStyle(() => {
-    if (reduceMotion) return { opacity: scroll.value >= collapseThreshold ? 1 : 0 };
+    // OD-5: motion off, function intact. The bar switches on at the same offset
+    // it would have finished fading in at, so nothing becomes unreachable.
+    if (reduceMotion) return { opacity: scroll.value >= barArrival ? 1 : 0 };
     return {
-      opacity: interpolate(
-        scroll.value,
-        [Math.max(0, collapseThreshold - 24), collapseThreshold],
-        [0, 1],
-        Extrapolation.CLAMP,
-      ),
+      opacity: interpolate(scroll.value, [barFadeStart, barArrival], [0, 1], Extrapolation.CLAMP),
     };
   });
 
@@ -133,12 +151,13 @@ export function ParallaxHeaderScroll({
             has to win: give it its own stacking context above the header.
 
             The minimum height is what makes the overlay reachable at all: it
-            only appears once the header has been scrolled past, and content
-            shorter than the pane cannot scroll that far. Without it a nearly
-            empty page strands the collapsed bar — and anything living in it —
-            permanently out of reach. `pane - overlayHeight` is the exact
-            content height at which the last scrollable pixel is the collapse
-            threshold. */}
+            only appears as the header is scrolled past, and content shorter
+            than the pane cannot scroll that far. Without it a nearly empty page
+            strands the collapsed bar — and anything living in it — permanently
+            out of reach. `pane - overlayHeight` is the exact content height at
+            which the last scrollable pixel is the collapse threshold, so the
+            bar, arriving at BAR_ARRIVAL_FRACTION of that travel, is reached
+            with the rest of the travel to spare. */}
         <View
           style={[
             styles.content,

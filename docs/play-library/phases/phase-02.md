@@ -312,6 +312,14 @@ Implementation requirements:
   already installs.
 - Reduced motion removes motion, never function.
 - 44 × 44 minimum touch targets hold at both widths — re-measured, not assumed.
+- Carried in from step 02.3 (deferred by the Pilot on 2026-08-10): revisit
+  `BAR_ARRIVAL_FRACTION` in `components/parallax-header-scroll.tsx`. It is 0.82,
+  a chosen number, not a derived one. It buys the margin finding F-2 asked for —
+  54 to 89 px of travel past full opacity, where three of four cases previously
+  had 0 — but it also makes the bar start covering the top 44 px of the
+  instrument earlier: at 390 harmony it first appears at offset 288 of 501
+  rather than 480. Nobody has yet judged that with a musician's eye. Judge it
+  visually, then either raise the fraction or leave it, and record which and why.
 
 Validation:
 
