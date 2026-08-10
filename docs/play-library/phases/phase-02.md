@@ -475,6 +475,26 @@ CHECKPOINT → Commit message:
   handoff carries it forward and it is decided with an inventory behind it
   rather than improvised.
 
+- **Tonnetz note names and chord labels are invisible in desktop Safari.**
+  Found by the Pilot on 2026-08-05 during the re-scoped A-02-09 pass, then
+  measured: the DOM state of the labels is identical in Safari and Chrome —
+  same resolved font, colour, visibility, opacity and geometry — and the Skia
+  WebGL2 canvas sits above them. Hiding the canvases inside Safari makes every
+  label appear, which establishes the cause: WebKit composites that surface
+  opaquely where Chrome composites it transparently. Full measurement in
+  `docs/play-library/handoffs/phase-02-verifications.md`.
+
+  **Deferred by the Pilot on 2026-08-07 to Phase 03 scoping.** The cause is
+  established but no correction has been demonstrated, so its cost is unknown —
+  the likely direction is stacking order between the canvas and the label DOM,
+  but that is an untested guess and must not be scoped as if it were a
+  one-liner. It is an instrument rendering defect, not a library defect.
+
+  The sibling defect found in the same pass — both pickers rendering empty on
+  any window wider than 430 px — was **not** deferred: it was a window-derived
+  centring padding in two carousels, was fixed on 2026-08-07, and is verified
+  in the same document.
+
 ## ADR Triggers
 
 Open `docs/adr/NNNN-<slug>.md` when these decisions become real:

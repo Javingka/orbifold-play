@@ -176,13 +176,69 @@ show through, so it composites transparently there and opaquely in WebKit. The
 triangles still paint in Safari because the canvas draws them — it is the
 transparent background of that canvas that WebKit fills in.
 
-#### Disposition
+#### Disposition — decided by the Pilot on 2026-08-07
 
 Both defects are **instrument-side, not library-side**, and outside a phase
-scoped to list, collapse, marquee and polish. Defect A is a one-line width
-source in two files; defect B is a WebGL surface-alpha question in the Skia
-layer and is not a one-liner. Their disposition is the Pilot's call, recorded
-once made.
+scoped to list, collapse, marquee and polish. The Pilot split them: **defect A
+fixed now**, because it is a one-line width source in two files and it breaks
+every window wider than 430 px in every browser; **defect B carried to Phase 03
+scoping**, because its cause is established but no correction has been
+demonstrated, so its cost is unknown.
+
+#### The fix for defect A, and what was measured after it
+
+`components/scale-blur-carousel.tsx` and `components/rhythm-sound-carousel.tsx`
+now derive the centring padding from the carousel's **own** measured width — an
+`onLayout` on the `Animated.ScrollView` feeding a `trackWidth` state — instead
+of `useWindowDimensions()`. The rhythm carousel's scroll-to-selected effect
+gained `trackWidth` as a dependency, because a scroll issued before the padding
+exists lands off-centre.
+
+Measured with the same probe as above. The test is not "cards are visible" but
+**the selected card's centre equals the clipping box's centre**, which is what
+the carousel is for:
+
+| Window | Box | Cards inside | First card | Card centre | Box centre |
+| --- | --- | --- | --- | --- | --- |
+| 390×844 | l 0, w 390 | 2 | 148 | 195 | 195 |
+| 768×1024 | l 169, w 430 | 3 | 337 | 384 | 384 |
+| 1100×900 Chrome | l 335, w 430 | 3 | 503 | 550 | 550 |
+| 1100×900 **Safari** | l 335, w 430 | 3 | 503 | 550 | 550 |
+| 1440×900 | l 505, w 430 | 3 | 673 | 720 | 720 |
+
+Centre equals centre at every width, and Safari now matches Chrome to the pixel
+at the size where it failed. The arithmetic closes too: `(430 − 104) / 2 = 163`,
+and `335 + 163 + 5 = 503`. The 390 px row is unchanged from the pre-fix run
+(first card 148, 2 inside), so the width that already worked did not regress.
+
+The rhythm picker was measured separately, since it is the second file:
+1100×900 gives box l 335 w 430, 9 cards, 3 inside, first at 502, card centre 550
+= box centre 550 — `(430 − 106) / 2 = 162`, `335 + 162 + 5 = 502`. At 390×844,
+first at 147, centre 195 = box centre 195. `rhythm-dialog-1100.png` shows the
+KIT / HYBRID / CAJÓN row where the band was empty before.
+
+**Negative run.** The rhythm probe (`rhythm-probe.mjs`) was new and had never
+failed, so on its own it proved nothing. It was run against the pre-fix file
+(restored via `git stash push` on that path alone) at 1100×900 and reported
+**0 cards inside, first card at 837** — matching `(1100 − 106) / 2 = 497`,
+`335 + 497 + 5 = 837`. The fix was then restored. The probe distinguishes the
+two states; it does not merely pass.
+
+The scale probe's negative run is the pre-fix measurement recorded above: same
+probe, same page, 0 inside and first card at 838.
+
+| Gate | Result |
+| --- | --- |
+| `pnpm typecheck` | pass |
+| `pnpm lint` | pass |
+| `pnpm test` | pass — 190 tests, 22 files |
+| `pnpm build:web` | pass — exported to `dist` |
+
+**Not claimed.** No unit test covers this: the defect is a layout consequence of
+a measured width, and the assertion that closes it is a rendered-geometry
+comparison, which is what the browser runs above are. Touch-dragging the
+carousel on a real touchscreen at a wide width is untested — only click
+selection and programmatic scroll were exercised.
 
 ---
 
