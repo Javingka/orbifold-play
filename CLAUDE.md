@@ -18,8 +18,10 @@ The repository boundary in `AGENTS.md` is absolute. The separate Orbifold
 desktop repository is out of scope, and no desktop runtime or documentation may
 be copied into Orbifold Play.
 
-There is currently no active initiative. If a requested phase file does not
-exist, stop with a phase-missing blocker instead of inventing scope.
+The active initiative is `play-library` Phase 02
+(`docs/play-library/phases/phase-02.md`). Phase 01 is complete; its handoff is
+`docs/play-library/handoffs/phase-01-handoff.md`. If a requested phase file does
+not exist, stop with a phase-missing blocker instead of inventing scope.
 
 Claude Code must not commit, push, merge, or create a pull request without
 explicit Pilot authorization, even if a generic methodology instruction would

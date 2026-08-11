@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Adapted from ReactICX Blur Carousel as a compact musical-scale selector.
 import { BlurView } from 'expo-blur';
-import React, { useRef } from 'react';
-import type { NativeScrollEvent, NativeSyntheticEvent, ScrollView } from 'react-native';
-import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import React, { useCallback, useRef, useState } from 'react';
+import type {
+  LayoutChangeEvent,
+  NativeScrollEvent,
+  NativeSyntheticEvent,
+  ScrollView,
+} from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, {
   Extrapolation,
   interpolate,
@@ -84,9 +89,15 @@ export function ScaleBlurCarousel({
   onSelect,
   translucent = false,
 }: ScaleBlurCarouselProps) {
-  const { width } = useWindowDimensions();
+  // Centring padding must come from this carousel's own width, not the window's:
+  // the dialog that holds it is capped at maxWidth and clips its overflow, so a
+  // window-derived padding pushes every card outside the visible box.
+  const [trackWidth, setTrackWidth] = useState(0);
   const scrollX = useSharedValue(0);
   const listRef = useRef<ScrollView>(null);
+  const measureTrack = useCallback((event: LayoutChangeEvent): void => {
+    setTrackWidth(event.nativeEvent.layout.width);
+  }, []);
   const onScroll = useAnimatedScrollHandler({
     onScroll: (event) => {
       scrollX.value = event.contentOffset.x;
@@ -111,10 +122,11 @@ export function ScaleBlurCarousel({
     <View style={styles.wrapper}>
       <Animated.ScrollView
         ref={listRef}
-        contentContainerStyle={{ paddingHorizontal: Math.max(0, (width - ITEM_WIDTH) / 2) }}
+        contentContainerStyle={{ paddingHorizontal: Math.max(0, (trackWidth - ITEM_WIDTH) / 2) }}
         decelerationRate="fast"
         horizontal
         nestedScrollEnabled
+        onLayout={measureTrack}
         onMomentumScrollEnd={selectAtOffset}
         onScroll={onScroll}
         scrollEventThrottle={16}

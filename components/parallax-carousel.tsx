@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Adapted from ReactICX Parallax Carousel for arbitrary interactive instrument pages.
-import React, { useEffect, useRef } from 'react';
-import type { FlatList, NativeScrollEvent, NativeSyntheticEvent } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import type {
+  FlatList,
+  LayoutChangeEvent,
+  NativeScrollEvent,
+  NativeSyntheticEvent,
+} from 'react-native';
 import { StyleSheet, View } from 'react-native';
 import Animated, {
   Extrapolation,
@@ -30,9 +35,17 @@ interface ParallaxPageProps {
   page: ParallaxCarouselPage;
   parallaxIntensity: number;
   scrollX: SharedValue<number>;
+  viewportHeight: number;
 }
 
-function ParallaxPage({ index, itemWidth, page, parallaxIntensity, scrollX }: ParallaxPageProps) {
+function ParallaxPage({
+  index,
+  itemWidth,
+  page,
+  parallaxIntensity,
+  scrollX,
+  viewportHeight,
+}: ParallaxPageProps) {
   const animatedStyle = useAnimatedStyle(() => {
     const inputRange = [(index - 1) * itemWidth, index * itemWidth, (index + 1) * itemWidth];
     return {
@@ -54,7 +67,9 @@ function ParallaxPage({ index, itemWidth, page, parallaxIntensity, scrollX }: Pa
   });
 
   return (
-    <View style={[styles.page, { width: itemWidth }]}>
+    <View
+      style={[styles.page, { width: itemWidth }, viewportHeight > 0 && { height: viewportHeight }]}
+    >
       <Animated.View style={[styles.pageContent, animatedStyle]}>{page.content}</Animated.View>
     </View>
   );
@@ -68,6 +83,7 @@ export function ParallaxCarousel({
   selectedIndex,
 }: ParallaxCarouselProps) {
   const scrollX = useSharedValue(0);
+  const [viewportHeight, setViewportHeight] = useState(0);
   const listRef = useRef<FlatList<ParallaxCarouselPage>>(null);
   const onIndexChangeRef = useRef(onIndexChange);
   const visibleIndexRef = useRef(selectedIndex);
@@ -106,8 +122,15 @@ export function ParallaxCarousel({
     });
   }, [itemWidth, selectedIndex]);
 
+  // The wrapper clips and is flex-sized by its parent, so its height does not
+  // depend on page content and measuring it cannot feed back into layout.
+  const onWrapperLayout = (event: LayoutChangeEvent): void => {
+    const next = Math.round(event.nativeEvent.layout.height);
+    setViewportHeight((current) => (current === next ? current : next));
+  };
+
   return (
-    <View style={styles.wrapper}>
+    <View onLayout={onWrapperLayout} style={styles.wrapper}>
       <Animated.FlatList
         ref={listRef}
         data={[...pages]}
@@ -125,6 +148,7 @@ export function ParallaxCarousel({
             page={item}
             parallaxIntensity={parallaxIntensity}
             scrollX={scrollX}
+            viewportHeight={viewportHeight}
           />
         )}
         scrollEventThrottle={16}
@@ -138,6 +162,14 @@ export function ParallaxCarousel({
 const styles = StyleSheet.create({
   wrapper: { flex: 1, overflow: 'hidden' },
   list: { flex: 1 },
+  // The page's own height must be pinned to the viewport, the way its width
+  // already was. Nothing in the chain above bounds it: VirtualizedList wraps
+  // each cell in a `flex-direction: column` view, so the cell's main axis is
+  // its height and `flex-basis: auto` sizes it from its content, while
+  // `align-items: stretch` governs only width there. A page taller than the
+  // viewport then grows to its content, and a ScrollView inside it ends up as
+  // tall as the thing it was meant to scroll — so it never scrolls at all,
+  // and the overflow is simply clipped by the carousel.
   page: { flex: 1, overflow: 'hidden' },
   pageContent: { flex: 1 },
 });

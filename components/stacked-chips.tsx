@@ -18,23 +18,37 @@ interface ChildrenProps {
   children: ReactNode;
 }
 
+interface RootProps extends ChildrenProps {
+  /**
+   * Controlled mode. The published component counts presses, which is fine when
+   * the trigger is the only thing that can change what the tray describes. Here
+   * it is not: playback also starts and stops from the library rows, and a tray
+   * that counted presses would open on the press that *stops* the sound. When
+   * `open` is given, the owner decides and the trigger no longer toggles.
+   */
+  open?: boolean;
+}
+
 interface TriggerProps extends ChildrenProps {
   onPress?: () => void;
 }
 
 const ChipContext = createContext<ChipContextValue | null>(null);
 
-function Root({ children }: ChildrenProps) {
+function Root({ children, open }: RootProps) {
   const parent = useContext(ChipContext);
-  const [isOpen, setIsOpen] = useState(false);
+  const [selfOpen, setSelfOpen] = useState(false);
   const [triggerWidth, setTriggerWidth] = useState(0);
   const depth = parent ? parent.depth + 1 : 0;
+  const isOpen = open ?? selfOpen;
 
   return (
     <ChipContext.Provider
       value={{
         isOpen,
-        toggle: () => setIsOpen((value) => !value),
+        toggle: () => {
+          if (open === undefined) setSelfOpen((value) => !value);
+        },
         triggerWidth,
         depth,
         parentIsOpen: parent?.isOpen ?? false,
