@@ -16,6 +16,13 @@ import type { LibraryRecord, LibraryResourceType } from '@/packages/music-core/s
 import type { LibraryFailure, LibraryStatus } from '@/components/use-library';
 
 interface LibrarySectionProps {
+  /**
+   * The one row in the whole app whose name may scroll (§11). Resolved once by
+   * the caller with `resolveActiveRowId` and handed to both sides, so "exactly
+   * one" is structural: there is a single value, and at most one row can match
+   * it. Two sections each deciding locally could both find a candidate.
+   */
+  activeId: string | null;
   failure: LibraryFailure | null;
   /** Whether the editor has drifted from the resource `loadedId` names (§8). */
   loadedDirty: boolean;
@@ -39,6 +46,7 @@ function Notice({ children }: { children: React.ReactNode }) {
 }
 
 export function LibrarySection({
+  activeId,
   failure,
   loadedDirty,
   loadedId,
@@ -90,6 +98,7 @@ export function LibrarySection({
 
       {visible.map((record) => (
         <LibraryRow
+          isActive={record.id === activeId}
           // Only the loaded row can be dirty: dirtiness is a statement about
           // the distance between the editor and one particular resource.
           isDirty={record.id === loadedId && loadedDirty}

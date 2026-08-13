@@ -70,6 +70,7 @@ import {
 } from '@/packages/music-core/src/playable-code';
 import type { RhythmCaptureAnalysis } from '@/packages/music-core/src/rhythm-capture';
 import { getRhythmSoundOption, type RhythmSoundId } from '@/packages/music-core/src/rhythm-sounds';
+import { resolveActiveRowId } from '@/packages/ui-core/src/library-active-row';
 
 const TonnetzArtifact = React.lazy(async () => {
   const module = await import('@/components/tonnetz-artifact');
@@ -1481,6 +1482,15 @@ export default function Page() {
   // the editor's content, which is not what anyone is hearing (§10).
   const quickPlaying = audioSource?.kind === 'record' ? audioSource : null;
   const quickPlayingId = quickPlaying !== null && masterActive ? quickPlaying.id : null;
+  // §11: the single row allowed to scroll its name. Resolved here rather than
+  // per section so that "exactly one" is a property of the value, not of two
+  // sections happening to agree.
+  const activeRowId = resolveActiveRowId({
+    harmonyLoadedId: library.harmony.loadedId,
+    playingId: quickPlayingId,
+    rhythmLoadedId: library.rhythm.loadedId,
+    visibleSide: view,
+  });
   const transportLabel =
     transport === 'loading'
       ? 'STARTING AUDIO…'
@@ -1702,6 +1712,7 @@ export default function Page() {
                           <Text style={styles.libraryNotice}>{libraryNotice.message}</Text>
                         ) : null}
                         <LibrarySection
+                          activeId={activeRowId}
                           failure={library.failure}
                           loadedDirty={harmonyDirty}
                           loadedId={library.harmony.loadedId}
@@ -1779,6 +1790,7 @@ export default function Page() {
                           <Text style={styles.libraryNotice}>{libraryNotice.message}</Text>
                         ) : null}
                         <LibrarySection
+                          activeId={activeRowId}
                           failure={library.failure}
                           loadedDirty={rhythmDirty}
                           loadedId={library.rhythm.loadedId}

@@ -16,11 +16,18 @@ import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { LIBRARY_CATEGORY_HEX, LIBRARY_DOT_SIZE } from '@/components/library-palette';
+import { LibraryNameMarquee } from '@/components/library-name-marquee';
 import type { LibraryRecord } from '@/packages/music-core/src/library-record';
 
 export const LIBRARY_ROW_HEIGHT = 60;
 
 interface LibraryRowProps {
+  /**
+   * §11: the one row whose name may scroll if it overflows. Exactly one row in
+   * the app receives `true` — the caller resolves it with `resolveActiveRowId`
+   * rather than each row deciding for itself.
+   */
+  isActive: boolean;
   isDirty: boolean;
   isLoaded: boolean;
   isPlaying: boolean;
@@ -73,6 +80,7 @@ function describeRow(
 }
 
 export function LibraryRow({
+  isActive,
   isDirty,
   isLoaded,
   isPlaying,
@@ -101,9 +109,14 @@ export function LibraryRow({
           <View style={[styles.dot, { backgroundColor: color }]} />
         </View>
         <View style={styles.textColumn}>
-          <Text numberOfLines={1} style={[styles.name, isLoaded && styles.nameLoaded]}>
-            {record.name}
-          </Text>
+          {/* Truncated with … on every row but the active one (§11). The full
+              name is never only here: it is in the press layer's label above
+              and in the metadata sheet. */}
+          <LibraryNameMarquee
+            active={isActive}
+            style={[styles.name, isLoaded && styles.nameLoaded]}
+            text={record.name}
+          />
           <Text numberOfLines={1} style={styles.meta}>
             {/* Stated in words, not by colour alone, and first — it is the one
                 thing on this line that is about the editor rather than the

@@ -544,3 +544,155 @@ inside the difference being claimed. Touch-dragging on a real touchscreen is
 untested; the sweep sets `scrollTop` programmatically. `0.82` is a chosen number,
 not a derived one: it buys the margin F-2 asked for, and no user has yet said
 whether the bar arriving that early feels right.
+
+---
+
+## V-02.4 — the marquee is a port where it can be, and an adaptation where it must be (step 02.4)
+
+### What the source actually publishes, and what that permits
+
+The Marquee page publishes the **full component source** of
+`component/base/marquee.tsx`, unlike the Parallax Header page, whose collapse
+mathematics is absent (§14.5 point 3). So this step can do something step 02.3
+could not: make a real parity claim and check it.
+
+The page was re-fetched on 2026-08-13 and is **byte-identical** to the retrieval
+recorded in `phase-01-inventory.md` §1 — 338 134 bytes both times. The parity
+claim is therefore against a source that has not moved under us.
+
+### Port, adaptation, and the line between them
+
+| Part | Status | Where |
+| --- | --- | --- |
+| Offset arithmetic per frame | **Port**, line for line | `packages/ui-core/src/marquee-offset.ts` |
+| Wrap behaviour (snap to 0) | **Port**, including its flaw | same |
+| Published defaults (50 px/s, 20 px) | **Port** | `components/library-name-marquee.tsx` |
+| Copy count | **Adaptation** — 2, not 10 | derived by `marqueeCopiesNeeded` |
+| Mount condition | **Adaptation** — active row, overflow only | §11 |
+| Reduced motion | **Addition** — the reference has none | `useReducedMotion()` |
+| `pauseOnPress` / `holdToSpeedUp` | **Dropped** | would be a nested interactive element (V-B) |
+| `reverse` | **Not exposed** | published default `false` kept |
+
+The wrap is worth naming: the published code **snaps the offset to 0** rather
+than subtracting the period, so a frame that overshoots loses its remainder.
+That is not what a modulo would do, and it would have been tempting to
+"correct". It is preserved, because parity with the published component is the
+claim being made. At 50 px/s a 16 ms frame moves 0.8 px, so the discarded
+remainder is sub-pixel.
+
+The two copies are a derivation, not a smaller magic number. Copy `i` sits at
+`i × (contentWidth + spacing)` and the offset runs over
+`[0, contentWidth + spacing]`, so `n` copies suffice when
+`n >= 2 + (trackWidth − contentWidth) / (contentWidth + spacing)`. Two are
+enough exactly when the content is at least as wide as the track — which is the
+only condition under which this mounts at all. `marqueeCopiesNeeded` states it
+and a test checks the covering property directly rather than trusting the
+algebra.
+
+### Measured in the browser at 320×568
+
+Chrome headless, seeded library, harmony side. "Copies" counts the innermost DOM
+nodes carrying the whole name, which distinguishes a mounted marquee from a
+merely stopped one — a screenshot cannot.
+
+| Case | Copies | Movement | Row height | Name clipping |
+| --- | --- | --- | --- | --- |
+| Nothing loaded, long name | 1 | 0 px | 60 | `ellipsis/nowrap` |
+| Long name loaded (active) | **2** | **16.7 px** in the sample window | 60 | `clip` (the marquee shows it whole) |
+| Short name, not active | 1 | 0 px | 60 | — |
+| Long name loaded + reduced motion | **1** | **0 px** | 60 | `ellipsis/nowrap` |
+
+Row height is 60 px in every case: the marquee mounting does not move the
+layout, which is the point of the step. Page horizontal overflow was 0 in all
+four.
+
+### The acceptance claim itself, measured
+
+A-02-04 says the name is readable **in full**, and "it moves" does not prove
+that — a marquee that crawls two pixels and stops also moves. Measured over a
+9 s window on the active row:
+
+| Quantity | Measured |
+| --- | --- |
+| Track width | 180.6 px |
+| Name width | 394.2 px (overflows by 213.6) |
+| Scroll rate | **50.0 px/s** — the published `speed` exactly |
+| Full cycles in the window | 1 |
+| End of the name became visible | **yes** |
+| Deepest the name's end reached inside the track | 199.8 px past its right edge |
+
+The rate is an independent check on the port: the shipped component reproduces
+the published speed constant in real frames, not only in the unit tests. The
+cycle count agrees with the arithmetic — `(394.2 + 20) / 50 = 8.28 s` per cycle
+predicts exactly one wrap in 9 s, and one is what was counted.
+
+Console was clean on that run. That is not cosmetic: `advanceMarqueeOffset` is
+imported into a `useFrameCallback`, and Reanimated only workletizes a function
+handed to it directly, so the port carries an explicit `'worklet'` directive. If
+that had not taken, the callback would have thrown on every frame. Silence there
+is the evidence that it did.
+
+### Negative runs
+
+The parity suite had never failed, so on its own it proved nothing. Four
+mutations were applied to `advanceMarqueeOffset` in turn, each a plausible
+"improvement", and the suite re-run against each:
+
+| Mutation | Detected |
+| --- | --- |
+| Wrap subtracts the period instead of snapping to 0 | 2 tests failed |
+| `speedMultiplier` dropped from the distance formula | 2 tests failed |
+| Wrap point misses the `spacing` term | 2 tests failed |
+| Unmeasured-content guard (`contentWidth === 0`) removed | 1 test failed |
+
+The last is caught by one test only — the full-wrap comparison never exercises
+an unmeasured marquee — so that guard rests on a single assertion rather than on
+the oracle sweep. Stated rather than left to be discovered.
+
+The oracle is a **separate transcription** of the published `useFrameCallback`
+body inside the test file, mutating a `{ value }` object the way the reference
+mutates a shared value. It deliberately does not call the implementation: a test
+that uses the code under test as its own oracle proves only that the code equals
+itself.
+
+### Two harness defects, both mine, one of which would have produced a false result
+
+- The rate probe counted **4 copies where there were 2**: react-native-web wraps
+  every `Text` in a `div`, so a plain text match counts each copy twice — and,
+  worse, cannot tell one static copy from two scrolling ones, since both give 4.
+  Fixed by keeping only the innermost node carrying the whole name.
+- The rate probe **inherited `prefers-reduced-motion: reduce`** from the
+  previous probe's last case. `Emulation.setEmulatedMedia` persists on the
+  target across CDP connections, so a run that never mentioned reduced motion
+  was executing under it, and Reanimated's own warning in the console was the
+  only sign. Every run now sets the feature explicitly instead of trusting the
+  default. The four-case table above was unaffected — each of its runs set the
+  value — but it was luck of ordering, not design.
+
+Both are recorded because they are the same failure in two costumes: reading a
+number from a harness whose state was assumed rather than set.
+
+### Validation run for 02.4
+
+| Gate | Result |
+| --- | --- |
+| `pnpm typecheck` | clean |
+| `pnpm lint` | clean |
+| `pnpm test` | 205 passed, 24 files (15 new) |
+| `pnpm build:web` | exported to `dist` |
+
+### Not claimed
+
+A-02-04's validation method is `component` + `manual`. The `component` half is
+met by the extracted arithmetic and the copy-count derivation, **not** by
+rendering the component in a test: Vitest runs in the `node` environment here and
+the repository installs no React renderer for tests, which is why the step asked
+for the arithmetic to be extracted in the first place. The rendered behaviour is
+covered by the browser measurement above, which is instrumentation, not a test
+that will run again in CI.
+
+Nothing here was tested on a touchscreen, in Safari, or at 390 px — the step
+specified 320 px, where the overflow is worst. Whether an 8.3 s cycle is the
+right reading speed for a musician is a judgement nobody has made yet; 50 px/s
+is the published default, kept because parity is the claim, and step 02.6 is
+where a different number would be argued for.

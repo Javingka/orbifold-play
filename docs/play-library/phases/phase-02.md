@@ -320,6 +320,11 @@ Implementation requirements:
   instrument earlier: at 390 harmony it first appears at offset 288 of 501
   rather than 480. Nobody has yet judged that with a musician's eye. Judge it
   visually, then either raise the fraction or leave it, and record which and why.
+- Also carried in from step 02.4: the marquee runs at the published 50 px/s,
+  measured, which on a 394 px name at 320 px wide is an **8.3 s cycle**. That is
+  parity with the reference, not a reading speed anyone has judged. If it reads
+  as too slow, changing it is a deliberate departure from the published default
+  and must be recorded as one.
 
 Validation:
 
@@ -514,6 +519,16 @@ Open `docs/adr/NNNN-<slug>.md` when these decisions become real:
   happens.
 - **ADR 0036 ratification** — Trigger: step 02.7, once A-02-07 to A-02-10 carry
   device evidence. Not a new ADR; a status change only the Pilot makes.
+- **ADR 0036 §9 is now narrower than the facts** — raised at step 02.4, for the
+  Pilot to resolve at ratification. §9 reads *"In place of code parity tests —
+  impossible for unpublished sources"*, which was true when only the Parallax
+  Header existed. The Marquee page publishes its full component source, so real
+  code parity tests were possible for it, were written
+  (`packages/ui-core/src/marquee-offset.test.ts`), and pass against an
+  independent transcription of the published frame callback. §9 as written
+  understates what this repository can now demonstrate. Not amended here: an ADR
+  is not the Dev's to rewrite. It is a wording change at ratification, not a
+  reversal — the decision itself stands.
 
 ## Handoff Note
 
