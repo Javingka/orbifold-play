@@ -14,6 +14,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { type SharedValue, useDerivedValue } from 'react-native-reanimated';
 
+import { containsHorizontalChaining } from '@/components/gesture-arbitration';
 import {
   HarmonyDurationEditor,
   HarmonyDurationMarkers,
@@ -252,6 +253,10 @@ export function HarmonySequence({
           horizontal
           contentContainerStyle={styles.content}
           showsHorizontalScrollIndicator={false}
+          // The strip sits inside the pager and scrolls the same axis. Reaching
+          // the last chord must not hand the rest of the flick to the page
+          // swipe (step 02.5).
+          style={containsHorizontalChaining}
         >
           {sequence.length === 0 ? (
             <Text style={styles.empty}>YOUR CHORD SEQUENCE</Text>

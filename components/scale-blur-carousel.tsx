@@ -18,6 +18,7 @@ import Animated, {
   type SharedValue,
 } from 'react-native-reanimated';
 
+import { containsHorizontalChaining } from '@/components/gesture-arbitration';
 import type { ScaleMode } from '@/packages/music-core/src/scales';
 
 export interface ScaleCarouselOption {
@@ -132,7 +133,10 @@ export function ScaleBlurCarousel({
         scrollEventThrottle={16}
         showsHorizontalScrollIndicator={false}
         snapToInterval={ITEM_WIDTH}
-        style={styles.list}
+        // Measured at step 02.5: a hard flick that reached the last card turned
+        // the page behind this dialog. The gesture was aimed at a card; it ends
+        // at the card.
+        style={[styles.list, containsHorizontalChaining]}
       >
         {options.map((item, index) => (
           <ScaleCard

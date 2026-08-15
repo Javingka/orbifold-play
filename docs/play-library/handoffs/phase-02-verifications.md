@@ -696,3 +696,168 @@ specified 320 px, where the overflow is worst. Whether an 8.3 s cycle is the
 right reading speed for a musician is a judgement nobody has made yet; 50 px/s
 is the published default, kept because parity is the claim, and step 02.6 is
 where a different number would be argued for.
+
+---
+
+## V-02.5 — Gesture arbitration between the list, the pager and the orbits
+
+### What the arbitration actually is on this platform
+
+On the web the question "which scroller wins this gesture" is not answered by
+JavaScript. It is answered by CSS, in three places:
+
+- `overscroll-behavior` decides **chaining** — what happens to the rest of a
+  gesture once the scroller it started in has nothing left to give.
+- `scroll-snap-*` decides **paging**. `pagingEnabled` on react-native-web is
+  implemented as `scroll-snap-type: x mandatory` on the scroll node plus
+  `scroll-snap-align: start` on RNW's own cell wrapper.
+- `touch-action` intersects along the whole ancestor chain, which is why it was
+  rejected as a lever here: `pan-y` on a vertical pane nested inside a `pan-x`
+  pager intersects to `none`, and both axes die.
+
+So the implementation is two style objects, applied per axis, and nothing else.
+No gesture handler, no responder, no new dependency.
+
+### The defect that was found, and the one that was not
+
+Measured before touching anything, at 390 × 844 with touch emulation on and
+`Input.synthesizeScrollGesture` (`gestureSourceType: 'touch'`, fling enabled),
+which drives the real compositor input path:
+
+| Surface | Behaviour before the fix |
+| --- | --- |
+| Vertical drag over the library list | pane scrolls its full travel, pager 0 px — correct |
+| Horizontal swipe over the pane | pager turns exactly one page — correct |
+| Two-finger pinch on the Tonnetz | pager 0 px, panes 0 px — correct |
+| **Hard flick on the scale carousel at its last card** | **pager +390 px — the page turned behind the open dialog** |
+
+Only the last one is a defect, and it is scroll chaining: the inner horizontal
+carousel reached its end, the browser handed the remainder of the flick to the
+nearest scrollable horizontal ancestor, and that ancestor is the pager. The
+gesture was aimed at a card and it turned the page.
+
+**The regression case named in the step could not be reproduced.** The step
+cites "the Pilot's Phase 01 report of a pager skipping a page". That report
+appears in no document in this repository, and with two pages there is nothing
+to skip: every measured swipe moved the pager by exactly one page width or, at
+a boundary, by 0 px. It is recorded here as not reproduced rather than as
+fixed. If it is still seen on a real phone, the Pilot pass below is where it
+will surface, and it will need its own measurement.
+
+### The change
+
+`components/gesture-arbitration.ts` exports two style objects, and the
+asymmetry between them is the whole design:
+
+- `containsHorizontalChaining` → `overscroll-behavior-x: contain`, applied to
+  the pager itself and to every inner horizontal scroller (both card carousels,
+  the chord strip).
+- `containsVerticalChaining` → `overscroll-behavior-y: contain`, applied to the
+  vertical panes.
+
+Each scroller contains the axis it owns and passes the other one on. Both are
+`null` off the web, so the native build carries nothing.
+
+### The first implementation was wrong, and the measurement is what said so
+
+The first version applied `overscroll-behavior: contain` — **both axes** — to
+the vertical panes. It typechecked, it linted, it looked more thorough. It also
+**disabled the page swipe completely**: nine of nine swipes moved the pager
+0 px where they had moved 390. `overscroll-behavior-x: contain` blocks
+horizontal propagation even on an element that cannot scroll horizontally at
+all, so the pane swallowed every horizontal gesture instead of letting it reach
+the pager underneath. Split into two per-axis objects, both behaviours are
+correct at once.
+
+### Browser measurement after the fix
+
+Three probes, each from a reloaded page at 390 × 844:
+
+| Case | Gesture | Pager | Panes | Expected |
+| --- | --- | --- | --- | --- |
+| A1 | swipe forward from page 0 | **+390** | 0, 0 | one page, exactly |
+| A2, A3 | swipe forward again at the last page | 0 | 0, 0 | clamped, no overshoot |
+| A1′ | swipe back from page 1 | **−390** | 0, 0 | one page, exactly |
+| A2′, A3′ | swipe back again at page 0 | 0 | 0, 0 | clamped |
+| C | vertical drag over the list | 0 | **+501** (full travel) | pane only |
+| C′ | vertical drag back | 0 | returns to 0 | pane only |
+| D | two-finger pinch on the Tonnetz (chord `C` verified on screen) | 0 | 0, 0 | neither |
+| B1, B2, B3 | hard flick on the scale carousel parked at its end (728/728) | **0** | 0, 0 | 0 — was +390 |
+
+The computed styles were read back from the live DOM rather than assumed: pager
+`overscroll-behavior: contain / auto`, both panes `auto / contain`, dialog
+carousel `contain`.
+
+### Negative control
+
+A probe that has never failed proves nothing, so case B was re-run with one
+difference: `el.style.overscrollBehaviorX = 'auto'` applied to the carousel at
+runtime, lifting the containment and nothing else. Same page, same parked
+position (728/728), same flick.
+
+| Run | Pager |
+| --- | --- |
+| Containment applied | 0 px, three flicks of three |
+| **Containment lifted (control)** | **+390 px on the first flick** |
+
+The difference is caused by the change, not by the measurement.
+
+### Two harness defects, both mine
+
+- The first combined probe ran cases D and B **on a pane that a previous case
+  had left scrolled to the bottom**. The Tonnetz was off screen, so the "pinch
+  on the Tonnetz" pinched empty space and the "scale carousel" it found was a
+  different element whose `scrollLeft` never moved. Both reported 0 px, which
+  is the passing value — a false pass, produced by a probe that assumed its
+  start state instead of asserting it. Cases B and D were rewritten to reload
+  the page, assert their precondition (chord button on screen; carousel parked
+  at `left === max`), and throw otherwise.
+- The CDP client now bounds every call at 120 s. A wedged renderer does not
+  fail a call, it never answers it, and an unbounded promise turns that into a
+  probe that appears to still be measuring for as long as it is left running.
+
+### `scroll-snap-stop: always` does not apply here
+
+Adding `scroll-snap-stop: always` to the pager pages was tried and **measured
+as `normal` on both snap areas**: react-native-web puts `scroll-snap-align` on
+its own cell wrapper, so a declaration on our page view lands on an element
+that is not the snap area. The dead declaration was removed rather than left in
+place looking like it did something; the finding is recorded as a comment in
+`components/parallax-carousel.tsx`. With two pages a fling cannot skip one, so
+this is moot today. A third page would need `CellRendererComponent` to reach
+the real snap area.
+
+### Recorded, not fixed: `snapToInterval` is a no-op on the web
+
+react-native-web implements **neither `snapToInterval` nor `decelerationRate`**
+— both are silent no-ops. The two card carousels pass both and therefore
+free-scroll on the web, selecting whichever card is nearest at rest via
+`onMomentumScrollEnd`. That is a resting-position question, not a
+which-one-wins question, so it is out of scope for 02.5 and belongs to step
+02.6.
+
+### Validation run for 02.5
+
+| Gate | Result |
+| --- | --- |
+| `pnpm typecheck` | clean |
+| `pnpm lint` | clean |
+| `pnpm test` | 205 passed, 24 files (no new tests — see below) |
+| `pnpm build:web` | exported to `dist` |
+
+### Not claimed
+
+- **The Pilot pass on a phone with a finger has not happened.** The step names
+  it explicitly and says why: a synthetic drag is not a thumb. Every number
+  above comes from `Input.synthesizeScrollGesture`, which drives the real
+  compositor path but still starts from a script. A-02-05 stays open until the
+  Pilot swipes it.
+- No test was added. The behaviour is CSS resolved by a browser engine; the
+  test suite runs in `node`, where there is no scroll chaining to assert on.
+  The evidence for this step is instrumentation, and it will not run in CI.
+- Nothing here was measured in Safari or on iOS, where `overscroll-behavior` is
+  supported but rubber-banding differs, nor at 320 px.
+- The orbit gesture in the step's title is a **pinch**, not a rotation; A-02-05
+  was corrected to say so with Pilot approval. No drag rotates an orbit in this
+  build, so "axis ownership for orbit rotation" had no subject to make
+  explicit.

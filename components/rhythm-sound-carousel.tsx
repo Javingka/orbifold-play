@@ -18,6 +18,7 @@ import Animated, {
   type SharedValue,
 } from 'react-native-reanimated';
 
+import { containsHorizontalChaining } from '@/components/gesture-arbitration';
 import type { RhythmSoundId, RhythmSoundOption } from '@/packages/music-core/src/rhythm-sounds';
 
 interface RhythmSoundCarouselProps {
@@ -141,7 +142,9 @@ export function RhythmSoundCarousel({
         scrollEventThrottle={16}
         showsHorizontalScrollIndicator={false}
         snapToInterval={ITEM_WIDTH}
-        style={styles.list}
+        // Same shape as the scale carousel, same rule: the flick ends here, not
+        // on the pager behind the dialog (step 02.5).
+        style={[styles.list, containsHorizontalChaining]}
       >
         {options.map((item, index) => (
           <SoundCard

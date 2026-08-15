@@ -16,6 +16,8 @@ import Animated, {
   type SharedValue,
 } from 'react-native-reanimated';
 
+import { containsHorizontalChaining } from '@/components/gesture-arbitration';
+
 export interface ParallaxCarouselPage {
   id: string;
   content: React.ReactNode;
@@ -68,6 +70,13 @@ function ParallaxPage({
 
   return (
     <View
+      // `scroll-snap-stop: always` — the property that forbids a fling from
+      // flying over a page — belongs on the element carrying
+      // `scroll-snap-align`, and that element is react-native-web's own cell
+      // wrapper, not this one: declared here it measured `normal` (step 02.5).
+      // With exactly two pages there is no page to fly over, so nothing is lost
+      // today; a third page would need the wrapper reached through
+      // `CellRendererComponent`.
       style={[styles.page, { width: itemWidth }, viewportHeight > 0 && { height: viewportHeight }]}
     >
       <Animated.View style={[styles.pageContent, animatedStyle]}>{page.content}</Animated.View>
@@ -153,7 +162,11 @@ export function ParallaxCarousel({
         )}
         scrollEventThrottle={16}
         showsHorizontalScrollIndicator={false}
-        style={styles.list}
+        // The pager is the outermost scroller the app owns. Past the first or
+        // last page the gesture would otherwise be handed to the document,
+        // which is where a browser's own horizontal-swipe navigation lives.
+        // Horizontal only: this scroller owns that axis and nothing else.
+        style={[styles.list, containsHorizontalChaining]}
       />
     </View>
   );

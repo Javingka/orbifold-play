@@ -32,6 +32,8 @@ import Animated, {
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
+import { containsVerticalChaining } from '@/components/gesture-arbitration';
+
 interface ParallaxHeaderScrollProps {
   children: React.ReactNode;
   contentContainerStyle?: StyleProp<ViewStyle>;
@@ -142,7 +144,13 @@ export function ParallaxHeaderScroll({
         scrollEnabled={scrollEnabled}
         scrollEventThrottle={16}
         showsVerticalScrollIndicator={false}
-        style={styles.scroll}
+        // The end of the library list is the end of the vertical gesture:
+        // without this the browser hands the rest of the drag outward, and on a
+        // phone that is where pull-to-refresh and the address bar live.
+        // Vertical only — this pane must keep letting horizontal gestures
+        // through, because the pager behind it is what turns the page (step
+        // 02.5).
+        style={[styles.scroll, containsVerticalChaining]}
       >
         <Animated.View style={[{ height: headerHeight }, headerStyle]}>{header}</Animated.View>
         {/* The header is transformed, so on web it paints in the positioned
