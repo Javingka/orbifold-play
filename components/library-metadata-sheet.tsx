@@ -205,7 +205,6 @@ export function LibraryMetadataSheet({
           <Pressable
             accessibilityLabel="Close resource details"
             accessibilityRole="button"
-            hitSlop={8}
             onPress={onClose}
             style={styles.close}
           >
@@ -330,10 +329,10 @@ const styles = StyleSheet.create({
   close: {
     alignItems: 'center',
     borderRadius: 18,
-    height: 36,
+    height: 44,
     justifyContent: 'center',
     marginTop: -6,
-    width: 36,
+    width: 44,
   },
   closeGlyph: { color: '#D9DEEA', fontSize: 19 },
   field: { paddingTop: 12 },

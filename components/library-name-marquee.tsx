@@ -47,6 +47,17 @@
 //      right-to-left name scroll is not a decision this step is making.
 //
 // Speed and spacing keep the published defaults (50 px/s, 20 px).
+//
+// Step 02.4 flagged the resulting cycle at 320 px as possibly too slow and left
+// the judgement to 02.6. Measured on the running app at 320 × 568 with a
+// 54-character name: the copy is 381 px wide in a 181 px track, the offset
+// advances at 50.0 px/s — the published speed exactly — the full cycle is 8.0 s,
+// and the 200 px that do not fit have all passed by within 4.0 s. Kept. The 8 s
+// is a consequence of the NAME's length, not of the speed: the constant sets
+// reading pace, so raising it to shorten the cycle would make every overflowing
+// name harder to read, including the ones that only just overflow. And no
+// reader is ever waiting on it — the whole name is in the row's accessibility
+// label and in the metadata sheet (§11).
 import React, { useCallback, useState } from 'react';
 import {
   StyleSheet,

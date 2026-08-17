@@ -1541,7 +1541,6 @@ export default function Page() {
           accessibilityState={{
             expanded: view === 'harmony' ? scaleDialogOpen : rhythmSoundDialogOpen,
           }}
-          hitSlop={6}
           onPress={() => {
             if (view === 'harmony') {
               setScaleDialogOpen((current) => !current);
@@ -1550,51 +1549,58 @@ export default function Page() {
             }
             void Haptics.selectionAsync();
           }}
-          style={[
-            styles.contextMenuButton,
-            (scaleDialogOpen || rhythmSoundDialogOpen) && styles.contextMenuButtonActive,
-          ]}
+          style={styles.contextMenuTarget}
         >
-          {view === 'harmony' ? (
-            <View style={styles.scaleMenuIcon}>
-              <View style={styles.scaleMenuLine}>
-                <View style={[styles.scaleMenuNote, styles.scaleMenuNoteLeft]} />
+          <View
+            style={[
+              styles.contextMenuButton,
+              (scaleDialogOpen || rhythmSoundDialogOpen) && styles.contextMenuButtonActive,
+            ]}
+          >
+            {view === 'harmony' ? (
+              <View style={styles.scaleMenuIcon}>
+                <View style={styles.scaleMenuLine}>
+                  <View style={[styles.scaleMenuNote, styles.scaleMenuNoteLeft]} />
+                </View>
+                <View style={styles.scaleMenuLine}>
+                  <View style={[styles.scaleMenuNote, styles.scaleMenuNoteRight]} />
+                </View>
+                <View style={styles.scaleMenuLine}>
+                  <View style={[styles.scaleMenuNote, styles.scaleMenuNoteCenter]} />
+                </View>
               </View>
-              <View style={styles.scaleMenuLine}>
-                <View style={[styles.scaleMenuNote, styles.scaleMenuNoteRight]} />
+            ) : (
+              <View style={styles.orbitMenuIconOuter}>
+                <View style={styles.orbitMenuIconMiddle}>
+                  <View style={styles.orbitMenuIconInner} />
+                </View>
               </View>
-              <View style={styles.scaleMenuLine}>
-                <View style={[styles.scaleMenuNote, styles.scaleMenuNoteCenter]} />
-              </View>
-            </View>
-          ) : (
-            <View style={styles.orbitMenuIconOuter}>
-              <View style={styles.orbitMenuIconMiddle}>
-                <View style={styles.orbitMenuIconInner} />
-              </View>
-            </View>
-          )}
+            )}
+          </View>
         </Pressable>
         {view === 'harmony' ? (
           <Pressable
             accessibilityLabel="Capture a harmony with the microphone"
             accessibilityRole="button"
             accessibilityState={{ expanded: harmonyCaptureDialogOpen }}
-            hitSlop={6}
             onPress={() => {
               stopPlayback();
               setScaleDialogOpen(false);
               setHarmonyCaptureDialogOpen(true);
               void Haptics.selectionAsync();
             }}
-            style={[
-              styles.contextMenuButton,
-              harmonyCaptureDialogOpen && styles.contextMenuButtonActive,
-            ]}
+            style={styles.contextMenuTarget}
           >
-            <View style={styles.micIcon}>
-              <View style={styles.micCapsule} />
-              <View style={styles.micStem} />
+            <View
+              style={[
+                styles.contextMenuButton,
+                harmonyCaptureDialogOpen && styles.contextMenuButtonActive,
+              ]}
+            >
+              <View style={styles.micIcon}>
+                <View style={styles.micCapsule} />
+                <View style={styles.micStem} />
+              </View>
             </View>
           </Pressable>
         ) : (
@@ -1602,32 +1608,37 @@ export default function Page() {
             accessibilityLabel="Capture a rhythm with the microphone"
             accessibilityRole="button"
             accessibilityState={{ expanded: rhythmCaptureDialogOpen }}
-            hitSlop={6}
             onPress={() => {
               stopPlayback();
               setRhythmSoundDialogOpen(false);
               setRhythmCaptureDialogOpen(true);
               void Haptics.selectionAsync();
             }}
-            style={[
-              styles.contextMenuButton,
-              rhythmCaptureDialogOpen && styles.contextMenuButtonActive,
-            ]}
+            style={styles.contextMenuTarget}
           >
-            <View style={styles.micIcon}>
-              <View style={styles.micCapsule} />
-              <View style={styles.micStem} />
+            <View
+              style={[
+                styles.contextMenuButton,
+                rhythmCaptureDialogOpen && styles.contextMenuButtonActive,
+              ]}
+            >
+              <View style={styles.micIcon}>
+                <View style={styles.micCapsule} />
+                <View style={styles.micStem} />
+              </View>
             </View>
           </Pressable>
         )}
-        <View
-          style={[
-            styles.transportDot,
-            transport === 'playing' && styles.transportDotPlaying,
-            transport === 'error' && styles.transportDotError,
-          ]}
-        />
-        <Text style={styles.transportText}>{transportLabel}</Text>
+        <View style={styles.transportStatus}>
+          <View
+            style={[
+              styles.transportDot,
+              transport === 'playing' && styles.transportDotPlaying,
+              transport === 'error' && styles.transportDotError,
+            ]}
+          />
+          <Text style={styles.transportText}>{transportLabel}</Text>
+        </View>
       </View>
 
       <View style={styles.carouselArea}>
@@ -2048,13 +2059,25 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     backgroundColor: '#171a21',
   },
+  // The two icon controls are 44×44 press targets carrying a 24 px pill, so the
+  // row's own padding drops to 8 to keep the first pill exactly where it was
+  // (8 + 10 = 18) and the gap drops to 0, since each target already contributes
+  // 10 px of transparent margin on each side. The row costs 16 px more height
+  // than it did; that is what two reachable controls cost here (step 02.6).
   transportLine: {
-    minHeight: 28,
+    minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 18,
-    gap: 7,
+    paddingHorizontal: 8,
+    gap: 0,
   },
+  contextMenuTarget: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  transportStatus: { flexDirection: 'row', alignItems: 'center', gap: 7, marginLeft: 2 },
   transportDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#697184' },
   transportDotPlaying: { backgroundColor: '#56cfc4' },
   transportDotError: { backgroundColor: '#e87bac' },
@@ -2169,7 +2192,15 @@ const styles = StyleSheet.create({
   },
   libraryBarText: {
     color: '#697184',
-    flexShrink: 1,
+    // Step 02.6: this used to be `flexShrink: 1`, which made the identity and
+    // the loaded name shrink in proportion instead of in the order stated
+    // below. Measured at 320 px with a long name loaded: the label was given 74
+    // of the 138 px it asked for and read "SAVED HA…", which looks like a
+    // rendering bug rather than a truncation. Fixed at its natural width it
+    // leaves the name ~80 px at 320 px and ~150 px at 390 px — an ellipsis in a
+    // name is ordinary, and the whole name is one row below in the marquee, in
+    // the row's accessibility label, and in the metadata sheet.
+    flexShrink: 0,
     fontSize: 9,
     fontWeight: '700',
     letterSpacing: 1.7,

@@ -54,7 +54,6 @@ export function HarmonyCaptureSheet({
           <Pressable
             accessibilityLabel="Close chord editor"
             accessibilityRole="button"
-            hitSlop={8}
             onPress={onClose}
             style={styles.close}
           >
@@ -145,8 +144,8 @@ const styles = StyleSheet.create({
   eyebrow: { color: '#8AA0FF', fontSize: 6, fontWeight: '900', letterSpacing: 1 },
   chord: { color: '#F7F8FF', fontSize: 15, fontWeight: '800', marginTop: 2 },
   close: {
-    width: 36,
-    height: 36,
+    width: 44,
+    height: 44,
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: -6,

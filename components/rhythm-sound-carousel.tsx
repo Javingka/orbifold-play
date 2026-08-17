@@ -18,7 +18,11 @@ import Animated, {
   type SharedValue,
 } from 'react-native-reanimated';
 
-import { containsHorizontalChaining } from '@/components/gesture-arbitration';
+import {
+  containsHorizontalChaining,
+  snapsAtItsCentre,
+  snapsToItems,
+} from '@/components/gesture-arbitration';
 import type { RhythmSoundId, RhythmSoundOption } from '@/packages/music-core/src/rhythm-sounds';
 
 interface RhythmSoundCarouselProps {
@@ -52,7 +56,7 @@ function SoundCard({ accentColor, index, item, onPress, scrollX, selected }: Sou
   }));
 
   return (
-    <Animated.View style={[styles.item, animatedStyle]}>
+    <Animated.View style={[styles.item, snapsAtItsCentre, animatedStyle]}>
       <Pressable
         accessibilityHint="Selects this sound and plays a short preview"
         accessibilityLabel={`Select and preview ${item.title} sound`}
@@ -141,10 +145,14 @@ export function RhythmSoundCarousel({
         onScroll={onScroll}
         scrollEventThrottle={16}
         showsHorizontalScrollIndicator={false}
+        // Honoured on native, a silent no-op on react-native-web; `snapsToItems`
+        // is the web half of the same intent (step 02.6, and see the scale
+        // carousel for the measurement).
         snapToInterval={ITEM_WIDTH}
         // Same shape as the scale carousel, same rule: the flick ends here, not
-        // on the pager behind the dialog (step 02.5).
-        style={[styles.list, containsHorizontalChaining]}
+        // on the pager behind the dialog (step 02.5) — and on a card, not
+        // between two (step 02.6).
+        style={[styles.list, containsHorizontalChaining, snapsToItems]}
       >
         {options.map((item, index) => (
           <SoundCard

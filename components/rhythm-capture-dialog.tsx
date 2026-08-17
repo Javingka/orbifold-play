@@ -255,11 +255,12 @@ export function RhythmCaptureDialog({
           accessibilityLabel="Close rhythm capture"
           accessibilityRole="button"
           disabled={activeCapture}
-          hitSlop={10}
           onPress={close}
-          style={[styles.closeButton, activeCapture && styles.disabled]}
+          style={styles.closeTarget}
         >
-          <Text style={styles.closeGlyph}>×</Text>
+          <View style={[styles.closeButton, activeCapture && styles.disabled]}>
+            <Text style={styles.closeGlyph}>×</Text>
+          </View>
         </Pressable>
       </View>
 
@@ -509,6 +510,15 @@ const styles = StyleSheet.create({
   },
   eyebrow: { color: '#71808D', fontSize: 7, fontWeight: '800', letterSpacing: 1.5 },
   title: { color: '#F7F8FF', fontSize: 17, fontWeight: '600', marginTop: 3 },
+  // 44×44 press target around a 28 px pill (step 02.6); hitSlop does nothing
+  // for Pressable on react-native-web 0.21.
+  closeTarget: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: -8,
+  },
   closeButton: {
     width: 28,
     height: 28,

@@ -112,8 +112,13 @@ export function GooeyViewSwitch({
 }
 
 const styles = StyleSheet.create({
-  container: { width: WIDTH, height: HEIGHT, justifyContent: 'center' },
-  canvas: { position: 'absolute', inset: 0 },
+  // The press target is 44 tall while the painted switch stays 40: the canvas
+  // is centred inside it rather than stretched, so the gooey geometry keeps its
+  // own coordinate space (every constant above is in HEIGHT units) and only the
+  // touchable box grows. Measured at step 02.6 — this was a 72×40 target, and
+  // hitSlop does not exist for Pressable on react-native-web.
+  container: { width: WIDTH, height: 44, alignItems: 'center', justifyContent: 'center' },
+  canvas: { width: WIDTH, height: HEIGHT },
   labels: {
     position: 'absolute',
     inset: 0,

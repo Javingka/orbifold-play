@@ -18,7 +18,11 @@ import Animated, {
   type SharedValue,
 } from 'react-native-reanimated';
 
-import { containsHorizontalChaining } from '@/components/gesture-arbitration';
+import {
+  containsHorizontalChaining,
+  snapsAtItsCentre,
+  snapsToItems,
+} from '@/components/gesture-arbitration';
 import type { ScaleMode } from '@/packages/music-core/src/scales';
 
 export interface ScaleCarouselOption {
@@ -58,7 +62,7 @@ function ScaleCard({ index, item, onPress, scrollX, selected, translucent }: Sca
     ],
   }));
   return (
-    <Animated.View style={[styles.item, animatedStyle]}>
+    <Animated.View style={[styles.item, snapsAtItsCentre, animatedStyle]}>
       <Pressable
         accessibilityLabel={`Select ${item.title} scale`}
         accessibilityRole="button"
@@ -132,11 +136,15 @@ export function ScaleBlurCarousel({
         onScroll={onScroll}
         scrollEventThrottle={16}
         showsHorizontalScrollIndicator={false}
+        // `snapToInterval` and `decelerationRate` are honoured on native and are
+        // silent no-ops on react-native-web (recorded at step 02.5). They stay
+        // for the native build; `snapsToItems` below is what makes the web stop
+        // on a card, and the two describe the same intent to two platforms.
         snapToInterval={ITEM_WIDTH}
         // Measured at step 02.5: a hard flick that reached the last card turned
         // the page behind this dialog. The gesture was aimed at a card; it ends
-        // at the card.
-        style={[styles.list, containsHorizontalChaining]}
+        // at the card. Step 02.6 added where it ends: on a card, not between two.
+        style={[styles.list, containsHorizontalChaining, snapsToItems]}
       >
         {options.map((item, index) => (
           <ScaleCard

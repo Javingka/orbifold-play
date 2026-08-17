@@ -104,11 +104,12 @@ export function ScaleDialog({ onClose, onSelect, options, selectedId, visible }:
           <Pressable
             accessibilityLabel="Close scale menu"
             accessibilityRole="button"
-            hitSlop={10}
             onPress={onClose}
-            style={styles.closeButton}
+            style={styles.closeTarget}
           >
-            <Text style={styles.closeGlyph}>×</Text>
+            <View style={styles.closeButton}>
+              <Text style={styles.closeGlyph}>×</Text>
+            </View>
           </Pressable>
         </View>
         <ScaleBlurCarousel
@@ -162,6 +163,16 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     letterSpacing: 0.8,
     marginTop: 2,
+  },
+  // The pill stays 25 px; the press target around it is 44×44 (step 02.6). The
+  // hitSlop that used to stand in for this is a no-op for Pressable on
+  // react-native-web 0.21 — measured, not read off the source.
+  closeTarget: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: -9,
   },
   closeButton: {
     width: 25,

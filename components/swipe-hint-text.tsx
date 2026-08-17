@@ -90,6 +90,16 @@ export function SwipeHintText({ onPress }: SwipeHintTextProps) {
 }
 
 const styles = StyleSheet.create({
+  // Deliberately under 44 px (step 02.6, measured at 75 × 14 at both widths).
+  // With the orbit steps in `rhythm-orbits.tsx`, which are 42 × 42 because the
+  // ring spacing forbids more, this is one of the app's only two exemptions —
+  // and unlike those, this one is a choice rather than a constraint: the same
+  // action is
+  // reachable by the page swipe it describes and by the view switch beside it,
+  // which is a real 44×44 target. Making this one 44 tall would cost 30 px of a
+  // 568 px screen to duplicate a control that is already reachable twice. The
+  // hitSlop below does nothing on the web — react-native-web 0.21 implements it
+  // for the legacy Touchable only — and is kept for the native build alone.
   trigger: {
     alignSelf: 'flex-start',
     minHeight: 14,

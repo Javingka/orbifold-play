@@ -65,6 +65,16 @@ const DEFAULT_PARALLAX_RATE = 0.55;
 // three of four cases, so a bar that reached full opacity at the threshold
 // reached it only on the final scrollable pixel, and a rounding difference or a
 // rubber-band on a real device left the user just short of it.
+//
+// Step 02.6 carried in the question of whether 0.82 is the right number, to be
+// judged on the running app rather than argued. Measured with an empty library
+// — the worst case, where the pane's whole scroll travel IS the collapse
+// threshold: the bar reaches full opacity at 411 px of 501 px of travel at
+// 390 × 844, and at 300 px of 365 px at 320 × 568. That is 90 px and 65 px of
+// slack past the arrival, against the 0 px that finding F-2 measured for a
+// fraction of 1. Left at 0.82. Raising it spends exactly the slack the constant
+// exists to buy; lowering it brings the bar to full opacity while the header is
+// still tall, so the side's name is printed twice, once over the instrument.
 const BAR_ARRIVAL_FRACTION = 0.82;
 const BAR_FADE_FRACTION = 0.25;
 

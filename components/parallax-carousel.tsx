@@ -12,6 +12,7 @@ import Animated, {
   Extrapolation,
   interpolate,
   useAnimatedStyle,
+  useReducedMotion,
   useSharedValue,
   type SharedValue,
 } from 'react-native-reanimated';
@@ -48,25 +49,37 @@ function ParallaxPage({
   scrollX,
   viewportHeight,
 }: ParallaxPageProps) {
+  // Step 02.6, OD-5, and the same distinction `parallax-header-scroll` draws.
+  // Reanimated's ReduceMotion.System default only covers withTiming/withSpring;
+  // these interpolations are scroll-linked, so they are this component's own
+  // responsibility. Only the parallax translate goes: it is the part that moves
+  // content at a rate the finger did not ask for. The fade and the slight scale
+  // stay, because they are what says which page is the current one — removing
+  // them would remove function, not motion.
+  const reduceMotion = useReducedMotion();
+
   const animatedStyle = useAnimatedStyle(() => {
     const inputRange = [(index - 1) * itemWidth, index * itemWidth, (index + 1) * itemWidth];
+    const scale = {
+      scale: interpolate(scrollX.value, inputRange, [0.92, 1, 0.92], Extrapolation.CLAMP),
+    };
     return {
       opacity: interpolate(scrollX.value, inputRange, [0.42, 1, 0.42], Extrapolation.CLAMP),
-      transform: [
-        {
-          translateX: interpolate(
-            scrollX.value,
-            inputRange,
-            [-itemWidth * parallaxIntensity, 0, itemWidth * parallaxIntensity],
-            Extrapolation.CLAMP,
-          ),
-        },
-        {
-          scale: interpolate(scrollX.value, inputRange, [0.92, 1, 0.92], Extrapolation.CLAMP),
-        },
-      ],
+      transform: reduceMotion
+        ? [scale]
+        : [
+            {
+              translateX: interpolate(
+                scrollX.value,
+                inputRange,
+                [-itemWidth * parallaxIntensity, 0, itemWidth * parallaxIntensity],
+                Extrapolation.CLAMP,
+              ),
+            },
+            scale,
+          ],
     };
-  });
+  }, [index, itemWidth, parallaxIntensity, reduceMotion]);
 
   return (
     <View

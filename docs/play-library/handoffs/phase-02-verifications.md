@@ -861,3 +861,239 @@ which-one-wins question, so it is out of scope for 02.5 and belongs to step
   was corrected to say so with Pilot approval. No drag rotates an orbit in this
   build, so "axis ownership for orbit rotation" had no subject to make
   explicit.
+
+## V-02.6 — Transitions, reduced motion, and responsive polish (step 02.6)
+
+### What reduced motion already does, and what it does not
+
+Everything below rests on one measured fact, because assuming it either way
+would have produced the wrong amount of code.
+
+Reanimated's `withTiming` and `withSpring` default to `ReduceMotion.System`, so
+they disable themselves when the system setting is on. That is documented, and
+documentation is not measurement. Measured on the transport tray
+(`StackedChips.Content`, a spring on `translateX` and `opacity`), at 390 × 844,
+same build, same gesture:
+
+| `prefers-reduced-motion` | 50 ms | 100 ms | 200 ms | 400 ms | 900 ms |
+| --- | --- | --- | --- | --- | --- |
+| `no-preference` | −90.5 px | −61.7 px | −20 px | −1.7 px | 0 px |
+| `reduce` | **0 px** | 0 px | 0 px | 0 px | 0 px |
+
+The spring lands on its final value inside one frame under `reduce`. So every
+component whose motion is only `withTiming`/`withSpring` is already compliant,
+and `chord-duration-lab`, `harmony-duration-editor`, `gooey-view-switch`,
+`rolling-counter` and `stacked-chips` were left alone deliberately. A
+`reduceMotion ? x : withTiming(…)` ternary in those files would not be stating
+the default — it would be re-implementing it, in five places, where the library
+is already correct.
+
+What the default does **not** cover is motion that is not a Reanimated
+animation object:
+
+- `useFrameCallback` — the marquee. Handled since 02.4 by not mounting at all.
+- Scroll-linked `useAnimatedStyle` interpolations. `parallax-header-scroll`
+  already handled its own. `parallax-carousel` did not, and now does.
+
+### The one reduced-motion change: the pager's parallax
+
+`parallax-carousel.tsx` interpolated three things off the pager's scroll
+position: opacity, a scale, and a `translateX` parallax. Under `reduce` only
+the `translateX` is dropped. The distinction is the one `parallax-header-scroll`
+already draws: the translate moves content at a rate the finger did not ask
+for, while the fade and the slight scale are what say which page is current.
+Removing those would remove function, not motion (OD-5).
+
+Function intact, measured at both widths under both settings — the page still
+turns, exactly one page, by the same synthetic flick:
+
+| Width | `no-preference` | `reduce` |
+| --- | --- | --- |
+| 320 × 568 | pager 0 → 320 | pager 0 → 320 |
+| 390 × 844 | pager 0 → 390 | pager 0 → 390 |
+
+### Enter and exit transitions, and the one way they could lie
+
+`library-section.tsx` gained `FadeIn`/`FadeOut` (160 ms / 120 ms, opacity only,
+`ReduceMotion.System` stated explicitly) on the rows and on the notices. A row
+that slid in would be a row whose position is a lie for 200 ms in a list being
+scrolled with a thumb.
+
+An exit animation can fail in a way that matters: on the web a row that fades
+out but stays in the DOM is a deleted item still on screen — a data lie, not a
+polish defect. Driven through the real flow (tap a chord → Save harmony → SAVE
+AS NEW → name → Continue → confirm, twice; then Edit the first row → DELETE →
+confirm) at 390 × 844:
+
+| Setting | Rows after two saves | +200 ms after delete | +600 ms | +2000 ms |
+| --- | --- | --- | --- | --- |
+| `no-preference` | 2 | **1** | 1 | 1 |
+| `reduce` | 2 | **1** | 1 | 1 |
+
+The row leaves the accessibility tree, and stays gone. No ghost at either
+setting.
+
+Two defects found in that probe were the probe's, not the app's, and both are
+worth recording because both produced a confident wrong answer first:
+
+- Its row selector matched `Harmony, Category` where the real label reads
+  `"First saved harmony. Harmony. Category SKETCHES"`. It reported an empty
+  library while two rows were plainly in the DOM.
+- It tapped the centre of the "Edit" control without checking what was on top of
+  that point. The sticky transport bar overlaps the bottom of the list, so the
+  tap pressed **Save harmony** instead, and the resulting OVERWRITE / SAVE AS
+  NEW dialog was reported as "no control matching Delete". Every tap in the
+  probe now asserts `document.elementFromPoint` returns the control it aimed at.
+
+### Touch targets, re-measured rather than assumed
+
+`hitSlop` does not exist on `Pressable` in react-native-web 0.21 — it is
+implemented for the legacy `Touchable` only, and is a silent no-op everywhere it
+appeared here. It looked like it worked: taps 4 px and 8 px outside a button
+opened the dialog. Disambiguated with mouse events and `elementFromPoint`, that
+forgiveness is Chrome's touch adjustment, not `hitSlop`. The fix was therefore
+bigger boxes, not more slop, and the `hitSlop` props were removed where they
+were doing nothing.
+
+Enlarged to 44 × 44: the Tonnetz zoom controls (30 × 30 and 34 wide), the three
+context-menu and microphone pills in the transport line (24 px pills, now
+centred in 44 × 44 targets), the close controls of the scale, sound and capture
+dialogs (25/25/28 px), and the close controls of the capture and metadata
+sheets (36 px). The gooey view switch's container is 44 tall with its 40 px
+canvas centred inside.
+
+Swept afterwards at both widths, in both motion settings, on the visible page —
+every `role="button"`, `button`, `switch` and `slider` intersecting the
+viewport. Two exemptions remain, and only two:
+
+| Control | Size | Why it is not 44 |
+| --- | --- | --- |
+| Swipe hint | 75.2 × 14 | A redundant affordance. The same action is the page swipe it describes and the view switch beside it, which is a real 44 × 44 target. |
+| Orbit steps | 42 × 42 | Geometry, not choice — see below. |
+
+The orbit steps are the only place where 44 is impossible. Measured on the
+rhythm page at 320 × 568 with the default pattern: the closest two centres on
+the 16-step Pulse ring are **41.5 px** apart, and the closest centre on the
+neighbouring Click ring is **34 px** away. A 44 px box would overlap both, and
+an overlapping target puts the wrong step under the finger silently — worse than
+a small one. At 390 × 844 the same rings measure 53.4 px and 53.2 px apart, so
+the constraint is the 320 px width alone. Reaching 44 needs fewer steps or fewer
+rings, which is a change to the instrument, not to its polish. Recorded in
+`components/rhythm-orbits.tsx` beside the constant.
+
+**A measurement artefact worth naming**, since it produced a wrong list twice:
+the pager keeps the other page mounted and scales it to 0.92. A viewport-rect
+sweep therefore picks up controls that are not on screen, reporting 44 px
+targets as 40.5 and 42 px targets as 38.6 — exactly 0.92 of the truth. The
+numbers above are from the visible page only.
+
+### 320 px truncation: the collapsed bar contradicted its own comment
+
+`libraryBar` states that the loaded name gives way before the side's identity
+does. Both were `flexShrink: 1`, so both shrank in proportion. Measured with a
+54-character name loaded:
+
+| | Label wants | Label shown | Name wants | Name shown | BPM |
+| --- | --- | --- | --- | --- | --- |
+| 320 px, before | 138 px | **74 px** ("SAVED HA…") | 324 px | 144 px | 62 px, intact |
+| 390 px, before | 138 px | 93 px | 324 px | 196 px | 62 px, intact |
+| 320 px, after | 138 px | **138 px, intact** | 324 px | 81 px | 62 px, intact |
+| 390 px, after | 138 px | 138 px, intact | 324 px | 151 px | 62 px, intact |
+
+"SAVED HA…" reads as a rendering bug; an ellipsis in a name reads as a name.
+The whole name is one row below in the marquee, in the row's accessibility
+label, and in the metadata sheet, so nothing is lost.
+
+### Carried in from 02.5: where a flick comes to rest
+
+02.5 recorded that react-native-web implements neither `snapToInterval` nor
+`decelerationRate` and left the resting position to this step. Measured first,
+identically at 320 × 568 and 390 × 844, `scroll-snap-type` reading `none`:
+
+| Flick | Resting offset | Distance from a 104 px card boundary |
+| --- | --- | --- |
+| 240 px @ 800 | 241 px | **33 px** |
+| 420 px @ 1600 | 659 px | **35 px** |
+| 130 px @ 600 | 728 px (clamped at the end) | 0 px |
+
+A third of a card off centre. The nearest card was still the one selected, so
+nothing was ever mis-selected — it was shown half-scaled and off-centre while
+being the selection, which is the picker contradicting itself.
+
+Fixed the same way 02.5 fixed chaining: in CSS, because CSS is what the browser
+reads. `snapsToItems` (`scroll-snap-type: x mandatory`) on both card carousels
+and `snapsAtItsCentre` (`scroll-snap-align: center`) on each card. Centre
+alignment is the one that survives the scale interpolation: a uniform scale
+about an element's own centre leaves that centre where it is.
+
+Unlike `scroll-snap-stop` at 02.5, both properties reach a real element and read
+back live from the DOM. After:
+
+| Flick | 320 × 568 | 390 × 844 |
+| --- | --- | --- |
+| 240 px @ 800 | 208 px = 2 × 104 | 208 px = 2 × 104 |
+| 420 px @ 1600 | 624 px = 6 × 104 | 624 px = 6 × 104 |
+| 130 px @ 600 | 728 px = 7 × 104 | 728 px = 7 × 104 |
+
+`snapToInterval` stays in both files for the native build, with a comment saying
+which platform each half serves. 02.5's containment was re-run afterwards and
+still holds: three hard flicks past the last card, pager 0 px each time.
+
+### The two carried-in judgements
+
+**`BAR_ARRIVAL_FRACTION` = 0.82 — left as it is.** Measured with an empty
+library, which is the worst case because the pane's entire scroll travel is then
+the collapse threshold: the bar reaches full opacity at 411 px of 501 px at
+390 × 844, and at 300 px of 365 px at 320 × 568. That is 90 px and 65 px of
+slack past the arrival, against the 0 px that finding F-2 measured for a
+fraction of 1. Raising it spends exactly the slack the constant exists to buy.
+Lowering it brings the bar to full opacity while the header is still tall, so
+the side's name is printed twice, once over the instrument — visible in
+`p6-collapse-070.png`, where the mid-fade bar sits across the Tonnetz.
+
+**The marquee keeps the published 50 px/s.** Measured at 320 × 568 with a
+54-character name: the copy is 381 px wide in a 181 px track, the offset
+advances at **50.0 px/s** — the published speed exactly — the full cycle is
+8.0 s, and the 200 px that do not fit have all passed within 4.0 s. The 8 s is a
+consequence of the name's length, not of the speed: the constant sets reading
+pace, so raising it to shorten the cycle would make every overflowing name
+harder to read, including the ones that only just overflow. No departure from
+the published default, and therefore nothing to record under §14.5.
+
+### Validation run for 02.6
+
+| Gate | Result |
+| --- | --- |
+| `pnpm typecheck` | clean |
+| `pnpm lint` | clean |
+| `pnpm test` | 205 passed, 24 files |
+| `pnpm build:web` | exported to `dist` |
+
+Browser measurement at 320 × 568 and 390 × 844, under both
+`prefers-reduced-motion` settings, from a reloaded page each time:
+
+| Check | 320 × 568 | 390 × 844 |
+| --- | --- | --- |
+| Page-level horizontal overflow, at rest | none (doc = body = 320) | none (doc = body = 390) |
+| Page-level horizontal overflow, collapsed | none | none |
+| Collapse reachable | yes, at scrollTop 365 | yes, at scrollTop 501 |
+| Pager turns one page | yes, both settings | yes, both settings |
+
+Screenshots at both widths, at rest and collapsed, in both motion settings, plus
+the collapse travel sampled at 0/40/57/70/82/100 % and the marquee at three
+points in its cycle, are in this session's scratchpad.
+
+### Not claimed
+
+- No test was added. Every claim here is a browser measurement of layout,
+  computed style, or scroll position; the suite runs in `node`, where there is
+  no scroll snapping, no `prefers-reduced-motion`, and no layout to measure.
+  This evidence does not run in CI.
+- **Nothing here was judged with a finger.** Touch targets were measured, not
+  used. A-02-05 stays open.
+- Nothing was measured in Safari or on a real device. Defect B (invisible text
+  in desktop Safari) remains deferred to Phase 03.
+- The `CanvasKit RuntimeError: Aborted()` seen once during a long
+  multi-navigation probe was not reproduced: a clean load plus four view-switch
+  toggles and two chord taps produced zero. It is not attributed to this step's
+  changes, and it is not explained either.

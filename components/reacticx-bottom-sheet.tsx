@@ -7,6 +7,7 @@ import Animated, {
   Extrapolation,
   interpolate,
   useAnimatedStyle,
+  useReducedMotion,
   useSharedValue,
   withSpring,
   withTiming,
@@ -42,12 +43,25 @@ export function ReacticxBottomSheet({
 }: Props) {
   const translateY = useSharedValue(height);
   const dragOrigin = useSharedValue(0);
+  const reduceMotion = useReducedMotion();
 
+  // OD-5, applied to the sheet: motion off, function intact. Under reduced
+  // motion the sheet is simply where it belongs on the frame it changes state,
+  // instead of springing there. The drag itself is untouched — that is the
+  // user's own finger moving the sheet, not motion we imposed — but its
+  // release settles without a spring for the same reason (step 02.6).
+  //
+  // The two paths are written out rather than shared through a helper: the
+  // release runs on the UI thread inside a gesture worklet, and a callback
+  // closed over from JS is exactly the thing that does not cross that boundary
+  // reliably.
   useEffect(() => {
-    translateY.value = visible
-      ? withSpring(0, SPRING)
-      : withTiming(height, { duration: 180 });
-  }, [height, translateY, visible]);
+    if (visible) {
+      translateY.value = reduceMotion ? 0 : withSpring(0, SPRING);
+      return;
+    }
+    translateY.value = reduceMotion ? height : withTiming(height, { duration: 180 });
+  }, [height, reduceMotion, translateY, visible]);
 
   const closeFromGesture = (): void => {
     onClose();
@@ -64,12 +78,17 @@ export function ReacticxBottomSheet({
     .onEnd((event) => {
       const shouldClose = translateY.value > height * 0.2 || event.velocityY > 650;
       if (shouldClose) {
+        if (reduceMotion) {
+          translateY.value = height;
+          scheduleOnRN(closeFromGesture);
+          return;
+        }
         translateY.value = withTiming(height, { duration: 170 }, (finished) => {
           if (finished) scheduleOnRN(closeFromGesture);
         });
         return;
       }
-      translateY.value = withSpring(0, SPRING);
+      translateY.value = reduceMotion ? 0 : withSpring(0, SPRING);
     });
 
   const sheetStyle = useAnimatedStyle(() => ({

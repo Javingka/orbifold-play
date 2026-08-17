@@ -748,30 +748,35 @@ const styles = StyleSheet.create({
     letterSpacing: -0.45,
     textAlign: 'center',
   },
+  // 44 tall, three 44-wide buttons (step 02.6, measured — they were 30×30 and
+  // 34×30). The bar therefore covers more of the instrument than it did; that
+  // is the trade, and reachability wins it. hitSlop is not an alternative here:
+  // react-native-web 0.21 implements it on the legacy Touchable only, so on a
+  // Pressable it is a silent no-op, measured in V-02.6.
   zoomControls: {
     alignItems: 'center',
     backgroundColor: 'rgba(13, 17, 27, 0.78)',
     borderColor: 'rgba(138, 160, 255, 0.32)',
-    borderRadius: 15,
+    borderRadius: 22,
     borderWidth: 1,
     bottom: 8,
     flexDirection: 'row',
-    height: 30,
+    height: 44,
     overflow: 'hidden',
     position: 'absolute',
     right: 8,
   },
   zoomButton: {
     alignItems: 'center',
-    height: 30,
+    height: 44,
     justifyContent: 'center',
-    width: 30,
+    width: 44,
   },
   zoomResetButton: {
     borderColor: 'rgba(138, 160, 255, 0.2)',
     borderLeftWidth: 1,
     borderRightWidth: 1,
-    width: 34,
+    width: 44,
   },
   zoomGlyph: {
     color: '#F7F8FF',

@@ -133,11 +133,12 @@ export function RhythmSoundDialog({
           <Pressable
             accessibilityLabel="Close rhythm sound menu"
             accessibilityRole="button"
-            hitSlop={10}
             onPress={onClose}
-            style={styles.closeButton}
+            style={styles.closeTarget}
           >
-            <Text style={styles.closeGlyph}>×</Text>
+            <View style={styles.closeButton}>
+              <Text style={styles.closeGlyph}>×</Text>
+            </View>
           </Pressable>
         </View>
 
@@ -224,6 +225,15 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     letterSpacing: 0.8,
     marginTop: 2,
+  },
+  // 44×44 press target around a 25 px pill (step 02.6); hitSlop does nothing
+  // for Pressable on react-native-web 0.21.
+  closeTarget: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: -9,
   },
   closeButton: {
     width: 25,

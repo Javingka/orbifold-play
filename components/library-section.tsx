@@ -10,6 +10,7 @@
 //   - records the codec had to drop are counted and shown, not hidden.
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import Animated, { FadeIn, FadeOut, ReduceMotion } from 'react-native-reanimated';
 
 import { LibraryRow } from '@/components/library-row';
 import type { LibraryRecord, LibraryResourceType } from '@/packages/music-core/src/library-record';
@@ -37,11 +38,23 @@ interface LibrarySectionProps {
   type: LibraryResourceType;
 }
 
+// Enter and exit transitions for the two things this list is made of (step
+// 02.6). Both are short and both are opacity only: a row that slides in is a
+// row whose position is a lie for 200 ms, and this list is scrolled with a
+// thumb while it changes.
+//
+// ReduceMotion.System is Reanimated's default and is stated here rather than
+// left implicit, because "the default happens to be right" is not a thing a
+// reader of this file can check. Under reduced motion the row simply appears —
+// function intact, motion gone (OD-5).
+const ENTER = FadeIn.duration(160).reduceMotion(ReduceMotion.System);
+const EXIT = FadeOut.duration(120).reduceMotion(ReduceMotion.System);
+
 function Notice({ children }: { children: React.ReactNode }) {
   return (
-    <View style={styles.notice}>
+    <Animated.View entering={ENTER} exiting={EXIT} style={styles.notice}>
       <Text style={styles.noticeText}>{children}</Text>
-    </View>
+    </Animated.View>
   );
 }
 
@@ -97,19 +110,20 @@ export function LibrarySection({
       ) : null}
 
       {visible.map((record) => (
-        <LibraryRow
-          isActive={record.id === activeId}
-          // Only the loaded row can be dirty: dirtiness is a statement about
-          // the distance between the editor and one particular resource.
-          isDirty={record.id === loadedId && loadedDirty}
-          isLoaded={record.id === loadedId}
-          isPlaying={record.id === playingId}
-          key={record.id}
-          onLoad={onLoad}
-          onOpenMetadata={onOpenMetadata}
-          onQuickPlay={onQuickPlay}
-          record={record}
-        />
+        <Animated.View entering={ENTER} exiting={EXIT} key={record.id}>
+          <LibraryRow
+            isActive={record.id === activeId}
+            // Only the loaded row can be dirty: dirtiness is a statement about
+            // the distance between the editor and one particular resource.
+            isDirty={record.id === loadedId && loadedDirty}
+            isLoaded={record.id === loadedId}
+            isPlaying={record.id === playingId}
+            onLoad={onLoad}
+            onOpenMetadata={onOpenMetadata}
+            onQuickPlay={onQuickPlay}
+            record={record}
+          />
+        </Animated.View>
       ))}
     </View>
   );

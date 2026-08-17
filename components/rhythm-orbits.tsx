@@ -141,6 +141,17 @@ const styles = StyleSheet.create({
     flex: 1,
     minHeight: 280,
   },
+  // The one place in the app that does not reach 44 × 44, and the only one
+  // where the geometry forbids it (step 02.6). Measured on the rhythm page at
+  // 320 × 568 with the default pattern: the closest two centres on the 16-step
+  // Pulse ring are 41.5 px apart, and the closest centre on the neighbouring
+  // Click ring is 34 px away. A 44 px box would therefore overlap both its own
+  // ring's neighbours and the ring inside it, and an overlapping target is
+  // worse than a small one: it puts the wrong step under the finger, silently.
+  // 42 px is what the tightest spacing allows. The alternative is fewer steps
+  // or fewer rings, which is a change to the instrument, not to its polish.
+  // At 390 × 844 the same rings measure 53.4 px and 53.2 px apart, so the
+  // constraint is the 320 px width alone.
   stepTarget: {
     position: 'absolute',
     width: 42,
